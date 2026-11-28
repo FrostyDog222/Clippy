@@ -825,6 +825,7 @@ GOOD_RANK, MAX_COMPARE = 8.0, 3
 
 DONE_VIDS = set()  # sources that already gave a clip in this run (never used twice)
 T0 = time.time()  # when this run started
+LATE_NOTE = [False]
 WANT, MADE = 1, 0  # clips wanted in this run / clips made so far (the dashboard's "clips this run"; fewer is fine when Clippy cannot find enough good ones)
 
 
@@ -866,7 +867,15 @@ def flush(dry):
 
 def try_videos(vids, st, sf, dry, base_pct, creator=None):
     """Analyse videos in order; for each, try its 3 best strong moments. Returns an exit code if it posted/dry-ran, else None."""
+    misses = 0  # videos of this streamer that gave nothing, in a row
     for v in vids:
+        if creator and misses >= 2:  # two empty videos in a row: the rest of this streamer's list is unlikely to be better (and each long video costs 15+ minutes)
+            log(f"  two videos of {creator} in a row had nothing worth cutting: moving on to the next streamer")
+            return None
+        if time.time() - T0 > 4500 and not PENDING:  # 75 minutes and nothing worth cutting: stop here instead of going on for hours (a later run looks again)
+            if not LATE_NOTE[0]:
+                LATE_NOTE[0] = True; log("  this run has looked for 75 minutes without finding a moment worth cutting: stopping (try again later, or add more streamers)")
+            return None
         if ASR_FAILS >= 2:
             return None  # the speech recognition does not work on this PC: no more downloads (the run ends with a clear message)
         if v["id"] in DONE_VIDS and not v.get("custom"):
@@ -884,7 +893,7 @@ def try_videos(vids, st, sf, dry, base_pct, creator=None):
         if not cands:
             if v.get("custom"):
                 log("  no strong moments in this link"); continue  # a link the user chose is never put on the rejected list
-            log("  no strong moments; rejected for 4 days"); reject(st, sf, v["id"]); continue
+            log("  no strong moments; rejected for 4 days"); reject(st, sf, v["id"]); misses += 1; continue
         judged = []  # judge the best few moments first, then cut the best-ranked one (AI judgement + viral score), not just the first that passes
         weak = []
         # two stages: the cheap text judgement (bit finder, penalties) for every candidate, then the costly frame look only on the best ones, until enough pass
@@ -936,6 +945,7 @@ def try_videos(vids, st, sf, dry, base_pct, creator=None):
                 NEAR = best
         log("  none of the top moments passed the checks; rejected for 4 days")
         reject(st, sf, v["id"])
+        misses += 1
     return None
 
 

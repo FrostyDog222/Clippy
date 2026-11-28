@@ -146,6 +146,16 @@ def transcribe(wav, d):
 
     def run_on(device):
         model = load_whisper(device, whisper_size())  # the compute type comes from what this PC's device supports; a bigger model for languages other than English
+        al_p = allowed_langs()
+        if al_p and len(pcm) > 16000 * 180:  # a quick look first (three 30-second samples): a video clearly in a language you did not pick is not worth minutes of speech recognition
+            try:
+                got = [model.detect_language(pcm[int(len(pcm) * f):int(len(pcm) * f) + 16000 * 30])[:2] for f in (0.25, 0.5, 0.75)]
+                if len({g[0] for g in got}) == 1 and got[0][0] not in al_p and min(float(g[1]) for g in got) >= 0.85:
+                    save_json(d / "lang.json", {"language": got[0][0], "p": round(min(float(g[1]) for g in got), 2)})
+                    print(f"quick language check: {got[0][0]}, not in your languages: skipping the speech recognition")
+                    return []
+            except Exception as e:
+                print(f"quick language check skipped ({str(e)[:60]})")
         big = whisper_size() != "small"  # the bigger model is slow on a CPU: greedy decoding (no beam search) + the language you picked (no detection) is several times faster
         al0 = allowed_langs()
         fast = dict(beam_size=1, best_of=1, condition_on_previous_text=False) if big else {}
