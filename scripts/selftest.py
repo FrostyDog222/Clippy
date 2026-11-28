@@ -1566,18 +1566,19 @@ def test_whisper_picks_a_compute_type_the_device_supports():
 
 def test_a_run_stops_when_the_speech_recognition_cannot_run_here():
     import types
-    saved = autorun.sh, autorun.log, autorun.note_block, autorun.ASR_FAILS
+    saved = autorun.sh, autorun.log, autorun.note_block, autorun.ASR_FAILS, autorun.progress
     calls = []
     err = "l = ctranslate2.models.Whisper(\nValueError: Requested float16 compute type, but the target device or backend do not support efficient float16 computation."
     try:
         autorun.sh = lambda *a, **k: calls.append(1) or types.SimpleNamespace(stdout="", stderr=err)
         autorun.log = lambda *a, **k: None
+        autorun.progress = lambda *a, **k: None  # (the real one writes progress.json: a test must never make a real run look busy)
         autorun.note_block = lambda t: False
         autorun.ASR_FAILS = 0
         v = {"id": "x", "duration": 95 * 60, "title": "t", "channel": "c", "views": 1}
         assert autorun.strong_candidates(v) == [] and len(calls) <= 3 and autorun.ASR_FAILS == 1, (calls, autorun.ASR_FAILS)   # the parts start together, but the failure counts once (and stops the video), not once per slice
     finally:
-        autorun.sh, autorun.log, autorun.note_block, autorun.ASR_FAILS = saved
+        autorun.sh, autorun.log, autorun.note_block, autorun.ASR_FAILS, autorun.progress = saved
 
 
 def test_a_youtube_pause_does_not_end_every_run():

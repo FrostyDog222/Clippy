@@ -235,7 +235,7 @@ def strong_candidates(v):
     """Run moments.py (slices for long videos); return [(score, job, pick_n, cand)] for strong moments only."""
     url = v.get("url") or f"https://www.youtube.com/watch?v={v['id']}"  # Twitch clips carry their own url
     mins = v["duration"] / 60
-    plans = [[]] if mins <= 25 else [["--start", str(int(mins * f)), "--max-minutes", "10"] for f in (0.12, 0.45, 0.75)]  # three slices spread over the video (a long video was only sampled twice)
+    plans = [[]] if mins <= 25 else [["--start", str(int(mins * f)), "--max-minutes", "10"] for f in ((0.12, 0.45, 0.75) if common.whisper_size() == "small" else (0.18, 0.6))]  # three slices spread over the video; two with the bigger speech model, which is slow on a CPU (about 2.5x real time)
     if CUSTOM and CUSTOM.get("start") is not None:  # the user named the part to look at (minutes into the video, and how many minutes)
         plans = [["--start", str(CUSTOM["start"]), "--max-minutes", str(CUSTOM.get("len") or 12)]]
     found = []
@@ -911,9 +911,9 @@ def try_videos(vids, st, sf, dry, base_pct, creator=None):
                 code = cut_pending(dry)
                 if code is not None:
                     return code
-            elif WANT > 1 and (strong_pending() >= WANT - MADE or (strong_pending() >= 1 and time.time() - T0 > 1500)):  # enough clearly good moments for all the clips wanted (or this run is already 25 min old and has some): cut now instead of analysing more long videos (each takes a long time)
+            elif WANT > 1 and (strong_pending() >= WANT - MADE or (PENDING and time.time() - T0 > 1500)):  # enough clearly good moments for all the clips wanted (or this run is already 25 min old and has a moment that passed the checks): cut now instead of analysing more long videos (each takes a long time)
                 log(f"  {strong_pending()} strong moments are enough for the {WANT - MADE} clip(s) still wanted (or the run has taken long): cutting now, no more videos")
-                code = flush(dry)
+                code = cut_pending(dry) if (PENDING and time.time() - T0 > 1500) else flush(dry)  # (a run that has taken long ends with what it could cut)
                 if code is not None:
                     return code
             continue
