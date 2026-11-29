@@ -89,10 +89,22 @@ def search_queries(queries, cfg):
     if not langs or langs == ["en"]:
         return list(queries)
     out = list(queries) if "en" in langs else []
+    topic = str(cfg.get("topic") or "").strip()
     for code in langs:
         if code in LANG_HINT:
             out += [f"{q} {LANG_HINT[code]}" for q in list(queries)[:3]]
+        if code in LANG_NATIVE and topic:  # English searches with a language tag still find mostly English channels: add searches the way that country's viewers type them
+            out += [t.format(topic) for t in LANG_NATIVE[code]]
     return out or list(queries)
+
+
+def native_queries(cfg):
+    """Just the searches typed the way the picked languages' viewers type them (see LANG_NATIVE)."""
+    topic = str(cfg.get("topic") or "").strip()
+    return [t.format(topic) for c in (allowed_languages(cfg) or []) for t in LANG_NATIVE.get(c, [])] if topic else []
+
+
+LANG_NATIVE = {"ro": ["{} reacția românilor", "{} gameplay în română", "{} live pe românește", "{} jucăm împreună"]}
 
 
 def twitch_languages(cfg):

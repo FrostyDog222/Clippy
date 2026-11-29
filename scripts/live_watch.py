@@ -317,7 +317,7 @@ def main():
     if old and old != os.getpid() and pid_alive(old):
         log(f"another live watcher is already running (process {old}): this one stops")
         return 0
-    PIDF.write_text(str(os.getpid()))
+    PIDF.write_text(str(os.getpid())); (R / "finish_now.flag").unlink(missing_ok=True)
     autorun.configure(cfg); autorun.ORIGIN = "live"
     try:  # same rule as a normal run: yt-dlp is checked for updates before the watcher starts
         import update_ytdlp
@@ -429,6 +429,11 @@ def main():
             if not cfg.get("auto_post", False) and posted >= want:  # prepare-only live mode: "clips this run" is how many clips it makes, then it switches itself off
                 log(f"{posted} clip(s) ready (the number you chose for this run): the live run ends")
                 RUN.unlink(missing_ok=True)  # the run is over (your Settings are not touched)
+                last = f"done: {posted} clip(s) are in Ready to post"; write_progress(watches, posted, want, last, True, done=True); break
+            fin = R / "finish_now.flag"
+            if fin.exists() and not queue:  # "Finish now": every recorded spike has been processed: the run ends with the clips it has
+                fin.unlink(missing_ok=True); log(f"finish requested: {posted} clip(s) ready, the live run ends")
+                RUN.unlink(missing_ok=True)
                 last = f"done: {posted} clip(s) are in Ready to post"; write_progress(watches, posted, want, last, True, done=True); break
             time.sleep(10)
     finally:

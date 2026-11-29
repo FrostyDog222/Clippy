@@ -1818,8 +1818,18 @@ def test_a_long_run_cuts_what_it_holds_before_looking_at_another_video():
         autorun.log = lambda *a, **k: None
         autorun.cut_pending = lambda dry, n=None: seen.append(1) or 0
         autorun.PENDING[:] = [({"id": "a"}, "c", [(8.0, 5.0, "job", 1, {})])]
-        autorun.T0 = tm.time() - 2000                                   # the run is 33 minutes old
-        assert autorun.try_videos([{"id": "next", "title": "t", "channel": "c", "duration": 600}], {}, "sf", True, 10) == 0 and seen == [1]   # it cut, and never started the next video
+        nxt = [{"id": "next", "title": "t", "channel": "c", "duration": 600, "views": 1}]
+        autorun.T0 = tm.time() - 3700                                   # the run is over an hour old: it ends with what it cut
+        assert autorun.try_videos(nxt, {}, "sf", True, 10) == 0 and seen == [1]   # it cut, and never started the next video
+        seen.clear(); autorun.PENDING[:] = [({"id": "a"}, "c", [(8.0, 5.0, "job", 1, {})])]
+        autorun.T0 = tm.time() - 2000                                   # 33 minutes: it cuts what it holds but goes on looking for the other clips
+        sc, rj, pg = autorun.strong_candidates, autorun.reject, autorun.progress
+        autorun.strong_candidates = lambda v: []; autorun.reject = lambda *a, **k: None; autorun.progress = lambda *a, **k: None
+        try:
+            assert autorun.try_videos(nxt, {}, "sf", True, 10) is None and seen == [1]
+        finally:
+            autorun.strong_candidates, autorun.reject, autorun.progress = sc, rj, pg
+        autorun.PENDING[:] = [({"id": "a"}, "c", [(8.0, 5.0, "job", 1, {})])]
         seen.clear(); autorun.T0 = tm.time() - 1000                     # 17 minutes: a strong moment (above the bar) is cut now, a fair one waits
         assert autorun.run_is_long() is True
         autorun.PENDING[:] = [({"id": "a"}, "c", [(autorun.GOOD_RANK - 1, 5.0, "job", 1, {})])]
@@ -1846,6 +1856,31 @@ def test_streamers_that_deliver_are_looked_at_first():
     assert json.loads(sf.read_text(encoding="utf-8"))["creator_stats"]["c"] == {"seen": 1, "hits": 1}
     autorun.note_creator(st, sf, "", True)                                                  # a source with no streamer (trending) is not counted
     assert "" not in st["creator_stats"]
+
+
+def test_long_videos_are_sliced_at_the_most_replayed_parts():
+    heat = [{"start_time": i * 60.0, "end_time": i * 60.0 + 60, "value": v} for i, v in enumerate([0.2, 0.3, 1.0, 0.9, 0.3, 0.2, 0.8, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1])]
+    assert autorun.heat_starts(heat, 20, 2) == [0, 10]                  # peaks at minute 2 and 6 are less than 10 minutes apart: the next is used, all inside the video
+    assert autorun.heat_starts(heat, 20, 5) is None                     # not enough room for five slices: the fixed spots are used
+    assert autorun.heat_starts(None, 120, 2) is None and autorun.heat_starts([], 120, 2) is None
+
+
+def test_finish_now_cuts_what_was_found_and_ends_the_run():
+    import tempfile
+    saved = autorun.FINISH, autorun.cut_pending, autorun.log, autorun.progress, list(autorun.PENDING)
+    seen = []
+    try:
+        autorun.FINISH = Path(tempfile.mkdtemp()) / "finish_now.flag"
+        autorun.log = lambda *a, **k: None; autorun.progress = lambda *a, **k: None
+        autorun.cut_pending = lambda dry, n=None: seen.append(1) or 0
+        nxt = [{"id": "next", "title": "t", "channel": "c", "duration": 600, "views": 1}]
+        autorun.PENDING[:] = [({"id": "a"}, "c", [(8.0, 5.0, "job", 1, {})])]
+        autorun.FINISH.write_text("1")
+        assert autorun.try_videos(nxt, {}, "sf", True, 10) == 0 and seen == [1] and not autorun.FINISH.exists()   # cut, ended, and the flag is used up
+        autorun.PENDING[:] = []; autorun.FINISH.write_text("1"); seen.clear()
+        assert autorun.try_videos(nxt, {}, "sf", True, 10) == 0 and seen == []                                # nothing held: it just ends
+    finally:
+        autorun.FINISH, autorun.cut_pending, autorun.log, autorun.progress = saved[:4]; autorun.PENDING[:] = saved[4]
 
 
 if __name__ == "__main__":

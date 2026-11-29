@@ -228,19 +228,36 @@ def creator_twitch_clips(creator, skip_ids, top=3, period="LAST_WEEK"):
 def search_trending(skip_channels, skip_ids):
     """Popular videos on the topic (or just whatever is trending, when no topic is set) right now across YouTube (one video per channel), most viewed first, only the last few days."""
     best = {}
+    native = set(textutil.native_queries(CFG))
     for q in textutil.search_queries(TP["queries"], CFG):  # in the picked language(s), so the creators come from the country that speaks it
         for e in flat_search(q):
             v = usable(e)
-            if v and v["id"] not in skip_ids and norm(v["channel"]) not in skip_channels and (norm(v["channel"]) not in best or v["views"] > best[norm(v["channel"])]["views"]):
+            if v:
+                v["native"] = q in native  # found by a search typed in the picked language: these come first, whatever the world-wide view counts say
+            if v and v["id"] not in skip_ids and norm(v["channel"]) not in skip_channels and (norm(v["channel"]) not in best or (v["native"], v["views"]) > (best[norm(v["channel"])]["native"], best[norm(v["channel"])]["views"])):
                 best[norm(v["channel"])] = v
-    ranked = sorted(best.values(), key=lambda x: (x["duration"] > 3 * 3600, -x["views"]))[:12]  # popular first, but multi-hour streams (slow: 15+ min per slice) after the rest
+    ranked = sorted(best.values(), key=lambda x: (not x["native"], x["duration"] > 3 * 3600, -x["views"]))[:12]  # popular first, but multi-hour streams (slow: 15+ min per slice) after the rest
     out = []
     for v in ranked:
-        if recent(v["id"]):
+        if recent(v["id"], 14 if v["native"] else 3):  # (the picked language is rare on YouTube: its videos get two weeks, not three days)
             out.append(v)
         if len(out) >= 5:
             break
     return out
+
+
+def heat_starts(heat, mins, k, length=10):
+    """Where to look in a long video: the minutes viewers replay most (YouTube's 'most replayed' graph), each slice centred on a peak, at least `length` minutes apart. None when the graph is missing or too thin."""
+    if not heat or not mins:
+        return None
+    starts = []
+    for h in sorted(heat, key=lambda h: -float(h.get("value") or 0)):
+        st = int(max(0, min(mins - length, (float(h["start_time"]) + float(h["end_time"])) / 120 - length / 2)))
+        if all(abs(st - o) >= length for o in starts):
+            starts.append(st)
+        if len(starts) == k:
+            return sorted(starts)
+    return None
 
 
 def strong_candidates(v):
@@ -248,6 +265,17 @@ def strong_candidates(v):
     url = v.get("url") or f"https://www.youtube.com/watch?v={v['id']}"  # Twitch clips carry their own url
     mins = v["duration"] / 60
     plans = [[]] if mins <= 25 else [["--start", str(int(mins * f)), "--max-minutes", "10"] for f in ((0.12, 0.45, 0.75) if common.whisper_size() == "small" else (0.18, 0.6))]  # three slices spread over the video; two with the bigger speech model, which is slow on a CPU (about 2.5x real time)
+    if len(plans) > 1 and not (CUSTOM and CUSTOM.get("start") is not None):  # the most replayed parts first: far better odds than fixed spots
+        try:
+            fixed = [int(p_[1]) for p_ in plans]
+            hs = heat_starts(common.ytdlp_json(url).get("heatmap"), mins, len(plans) - 1)  # the replay graph gets all slices but one: the last one stays on the spread-out spot farthest from them, so the rest of the video is not ignored
+            far = max(fixed, key=lambda f: min(abs(f - h) for h in hs)) if hs else None
+        except (Exception, SystemExit):  # (common.run ends the program on a failed command)
+            hs = far = None
+        if hs and min(abs(far - h) for h in hs) >= 10:
+            hs = sorted(hs + [far])
+            plans = [["--start", str(m), "--max-minutes", "10"] for m in hs]
+            log(f"  looking at the most replayed parts and one spread-out part (minute {', '.join(map(str, hs))})")
     if CUSTOM and CUSTOM.get("start") is not None:  # the user named the part to look at (minutes into the video, and how many minutes)
         plans = [["--start", str(CUSTOM["start"]), "--max-minutes", str(CUSTOM.get("len") or 12)]]
     found = []
@@ -863,6 +891,8 @@ GOOD_RANK, MAX_COMPARE = 8.0, 3
 
 DONE_VIDS = set()  # sources that already gave a clip in this run (never used twice)
 T0 = time.time()  # when this run started
+FINISH = R / "finish_now.flag"  # written by the dashboard's "Finish now" button
+FINISH.unlink(missing_ok=True)  # (one left over from an earlier run does not count)
 LATE_NOTE = [False]
 WANT, MADE = 1, 0  # clips wanted in this run / clips made so far (the dashboard's "clips this run"; fewer is fine when Clippy cannot find enough good ones)
 
@@ -906,17 +936,23 @@ def cut_pending(dry, n=None):
 def flush(dry):
     """Cut what is waiting; returns the exit code only when the run has all the clips it wanted (else None: look at the next source)."""
     code = cut_pending(dry) if PENDING else None
-    return code if (code is not None and (enough() or time.time() - T0 > 1500)) else None  # (a run that has taken 25+ minutes ends with what it cut: fewer clips than wanted is fine)
+    return code if (code is not None and (enough() or time.time() - T0 > 3600)) else None  # (what the run holds is cut as soon as it is long, but the search goes on for the other clips: only after an hour does the run end with fewer than wanted)
 
 
 def try_videos(vids, st, sf, dry, base_pct, creator=None):
     """Analyse videos in order; for each, try its 3 best strong moments. Returns an exit code if it posted/dry-ran, else None."""
     misses = 0  # videos of this streamer that gave nothing, in a row
     for v in vids:
+        if FINISH.exists():  # "Finish now" in the dashboard: cut what the run holds and end (the video being analysed was allowed to finish first)
+            FINISH.unlink(missing_ok=True); log("finish requested: cutting what has been found so far")
+            code = cut_pending(dry) if PENDING else None
+            if code is None:
+                progress(100, f"Finished: {MADE} clip(s) made; no other moment worth cutting had been found yet")
+            return 0 if code is None else code
         if run_is_long():  # the run has taken long and holds a moment that passed the checks (a strong one after 15 minutes, any after 25): cut it now instead of looking at one more video
             log("  the run has taken long: cutting what it has found")
             code = cut_pending(dry)
-            if code is not None:
+            if code is not None and (enough() or time.time() - T0 > 3600):
                 return code
         if creator and misses >= 2:  # two empty videos in a row: the rest of this streamer's list is unlikely to be better (and each long video costs 15+ minutes)
             log(f"  two videos of {creator} in a row had nothing worth cutting: moving on to the next streamer")
@@ -971,9 +1007,9 @@ def try_videos(vids, st, sf, dry, base_pct, creator=None):
                 if code is not None:
                     return code
             elif WANT > 1 and (strong_pending() >= WANT - MADE or run_is_long()):  # enough clearly good moments for all the clips wanted (or this run is already 25 min old and has a moment that passed the checks): cut now instead of analysing more long videos (each takes a long time)
-                log(f"  {strong_pending()} strong moments are enough for the {WANT - MADE} clip(s) still wanted (or the run has taken long): cutting now, no more videos")
-                code = cut_pending(dry) if run_is_long() else flush(dry)  # (a run that has taken long ends with what it could cut)
-                if code is not None:
+                log(f"  {strong_pending()} strong moment(s) waiting for the {WANT - MADE} clip(s) still wanted: cutting them now" + ("" if strong_pending() >= WANT - MADE else ", then looking for more"))
+                code = cut_pending(dry) if run_is_long() else flush(dry)  # (a long run cuts what it holds at once, but only ends with fewer clips than wanted after an hour)
+                if code is not None and (enough() or time.time() - T0 > 3600):
                     return code
             continue
         want, made = ((CUSTOM or {}).get("clips", 1) if v.get("custom") else 1), 0  # a link can ask for several clips
@@ -1199,6 +1235,7 @@ def _main():
             return code
     # 2) trending / popular: a BACKUP when the streamers gave nothing (or the list is empty). The "trending backup" switch alone decides it, in every mode.
     if trending_on:
+        globals()["T0"] = max(T0, time.time() - 3000)  # the streamers may have used the whole run: the trending search still gets at least 25 minutes before the 75-minute stop
         progress(30, "List had nothing: checking what is trending")
         log("trending: looking at what is popular " + ("right now (any topic)" if TP["any"] else "for " + TP["name"]))
         skip_ch |= {norm(c) for c in creators}  # those were already tried above
@@ -1216,7 +1253,7 @@ def _main():
         return code if code is not None else 0
     if code is not None:
         return code
-    if NEAR and not a.dry and not MADE:  # nothing passed: the closest moment goes to "Ready to post" (never posted by itself) so the user decides
+    if NEAR and NEAR[0] >= 6.0 and not a.dry and not MADE:  # (a moment ranked under 6 is not worth anyone's time: better no clip than a weak one) # nothing passed: the closest moment goes to "Ready to post" (never posted by itself) so the user decides
         rank, v, score, job, n, jd, creator = NEAR
         log(f"nothing passed every check: the closest moment (rank {rank:.1f}) goes to Ready to post for your decision")
         code = try_candidate(v, score, job, n, jd["c"], creator, False, memo=jd, review_only=True)

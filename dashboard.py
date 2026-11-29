@@ -1664,6 +1664,11 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send(200, json.dumps({"msg": msg}))
         elif self.path == "/api/stop":
             stop_runs()
+        elif self.path == "/api/finish":  # "Finish now": the run cuts the clips it has found and ends (Stop now throws all of that away)
+            if not running():
+                return self.send(409, "No run is going right now", "text/plain")
+            (R / "finish_now.flag").write_text("1", encoding="utf-8")
+            set_prog(max(1, (progress() or {}).get("pct", 1)), "Finishing: Clippy cuts what it has found so far, then the run ends")
         elif self.path == "/api/restart":  # hard restart of the dashboard (the new code is loaded); refused while an upload is running
             if any((x or {}).get("state") == "posting" for x in REVIEW_STATUS.values()):  # only a clip being posted FROM THIS PAGE lives inside the dashboard and would be cut off; runs, the live watcher and background jobs (stats...) are their own programs and keep going
                 return self.send(409, "An upload is running: Clippy restarts when it has finished", "text/plain")
