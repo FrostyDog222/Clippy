@@ -722,6 +722,29 @@ def reject(st, sf, vid):
     sf.write_text(json.dumps(st, indent=1), encoding="utf-8")
 
 
+def note_creator(st, sf, creator, hit):
+    """Remember how often this streamer's videos gave a moment worth cutting (a 'hit') or nothing: the next runs look at the streamers that deliver first."""
+    if not creator:
+        return
+    c = st.setdefault("creator_stats", {}).setdefault(str(creator).lower(), {"seen": 0, "hits": 0})
+    c["seen"] += 1; c["hits"] += 1 if hit else 0
+    if c["seen"] > 20:  # old results fade: a streamer that got better (or worse) is noticed within a few videos
+        c["seen"] = c["seen"] // 2; c["hits"] = c["hits"] // 2
+    try:
+        sf.write_text(json.dumps(st, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def creator_order(creators, st):
+    """The user's list, best performers first: (hits + 1) / (videos + 2), so a streamer with no history sits in the middle and keeps the user's order among equals."""
+    stats = st.get("creator_stats", {})
+    def rate(c):
+        r = stats.get(str(c).lower(), {})
+        return (r.get("hits", 0) + 1) / (r.get("seen", 0) + 2)
+    return sorted(creators, key=lambda c: -rate(c))  # (sorted is stable: ties keep the user's order)
+
+
 def expire_rejected(st, days=4):
     at, keep = st.setdefault("rejected_at", {}), []
     now = dt.datetime.now()
@@ -853,6 +876,12 @@ def strong_pending():
     return sum(1 for _v, _c, jl in PENDING for j in jl if j[0] >= GOOD_RANK)
 
 
+def run_is_long():
+    """Time to cut what the run holds instead of analysing more long videos (each takes 15+ minutes): a strong moment waits at most 15 minutes, any other 25."""
+    waited = time.time() - T0
+    return bool(PENDING) and (waited > 1500 or (waited > 900 and strong_pending() >= 1))
+
+
 def cut_pending(dry, n=None):
     """Cut the best-ranked moments over all videos judged so far: one per video first (variety), then more from the same videos if still needed; the next-best when a cut fails.
     n = how many (default: what the run still needs). Returns an exit code when at least one was cut, else None."""
@@ -877,14 +906,14 @@ def cut_pending(dry, n=None):
 def flush(dry):
     """Cut what is waiting; returns the exit code only when the run has all the clips it wanted (else None: look at the next source)."""
     code = cut_pending(dry) if PENDING else None
-    return code if (code is not None and enough()) else None
+    return code if (code is not None and (enough() or time.time() - T0 > 1500)) else None  # (a run that has taken 25+ minutes ends with what it cut: fewer clips than wanted is fine)
 
 
 def try_videos(vids, st, sf, dry, base_pct, creator=None):
     """Analyse videos in order; for each, try its 3 best strong moments. Returns an exit code if it posted/dry-ran, else None."""
     misses = 0  # videos of this streamer that gave nothing, in a row
     for v in vids:
-        if PENDING and time.time() - T0 > 1500:  # the run has taken long and holds a moment that passed the checks: cut it now instead of looking at one more video
+        if run_is_long():  # the run has taken long and holds a moment that passed the checks (a strong one after 15 minutes, any after 25): cut it now instead of looking at one more video
             log("  the run has taken long: cutting what it has found")
             code = cut_pending(dry)
             if code is not None:
@@ -913,7 +942,7 @@ def try_videos(vids, st, sf, dry, base_pct, creator=None):
         if not cands:
             if v.get("custom"):
                 log("  no strong moments in this link"); continue  # a link the user chose is never put on the rejected list
-            log("  no strong moments; rejected for 4 days"); reject(st, sf, v["id"]); misses += 1; continue
+            log("  no strong moments; rejected for 4 days"); reject(st, sf, v["id"]); misses += 1; note_creator(st, sf, creator, False); continue
         judged = []  # judge the best few moments first, then cut the best-ranked one (AI judgement + viral score), not just the first that passes
         weak = []
         # two stages: the cheap text judgement (bit finder, penalties) for every candidate, then the costly frame look only on the best ones, until enough pass
@@ -934,15 +963,16 @@ def try_videos(vids, st, sf, dry, base_pct, creator=None):
                 weak.append((jd["rank"], v, score, job, n, jd, creator))
         if judged and not v.get("custom"):  # compare across videos: stop at a clearly good moment, else look at up to 3 videos and cut the best of all
             PENDING.append((v, creator, judged))
+            note_creator(st, sf, creator, True)
             best = max(j[0] for j in judged)
             log(f"  best moment of this video: rank {best:.1f}" + ("" if best >= GOOD_RANK else f" (below {GOOD_RANK:g}: also looking at other videos)"))
             if WANT == 1 and (best >= GOOD_RANK or len(PENDING) >= MAX_COMPARE):  # (with several clips wanted, everything good is collected and the best ones are cut at the end of each source)
                 code = cut_pending(dry)
                 if code is not None:
                     return code
-            elif WANT > 1 and (strong_pending() >= WANT - MADE or (PENDING and time.time() - T0 > 1500)):  # enough clearly good moments for all the clips wanted (or this run is already 25 min old and has a moment that passed the checks): cut now instead of analysing more long videos (each takes a long time)
+            elif WANT > 1 and (strong_pending() >= WANT - MADE or run_is_long()):  # enough clearly good moments for all the clips wanted (or this run is already 25 min old and has a moment that passed the checks): cut now instead of analysing more long videos (each takes a long time)
                 log(f"  {strong_pending()} strong moments are enough for the {WANT - MADE} clip(s) still wanted (or the run has taken long): cutting now, no more videos")
-                code = cut_pending(dry) if (PENDING and time.time() - T0 > 1500) else flush(dry)  # (a run that has taken long ends with what it could cut)
+                code = cut_pending(dry) if run_is_long() else flush(dry)  # (a run that has taken long ends with what it could cut)
                 if code is not None:
                     return code
             continue
@@ -966,6 +996,7 @@ def try_videos(vids, st, sf, dry, base_pct, creator=None):
         log("  none of the top moments passed the checks; rejected for 4 days")
         reject(st, sf, v["id"])
         misses += 1
+        note_creator(st, sf, creator, False)
     return None
 
 
@@ -1152,6 +1183,9 @@ def _main():
     # 1) the user's list, in order (YouTube videos)
     if tw_only:
         log("Twitch clips only: YouTube videos of your streamers are skipped")
+    creators = creator_order(creators, st)
+    if len(creators) > 1:
+        log("streamers in this order (best results first): " + ", ".join(creators))
     for ci, creator in enumerate([] if (tw_only or YT_OFF) else creators[:10]):
         progress(10 + ci * 2, f"Looking for {creator}")
         log(f"creator: {creator}")

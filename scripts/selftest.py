@@ -1820,11 +1820,32 @@ def test_a_long_run_cuts_what_it_holds_before_looking_at_another_video():
         autorun.PENDING[:] = [({"id": "a"}, "c", [(8.0, 5.0, "job", 1, {})])]
         autorun.T0 = tm.time() - 2000                                   # the run is 33 minutes old
         assert autorun.try_videos([{"id": "next", "title": "t", "channel": "c", "duration": 600}], {}, "sf", True, 10) == 0 and seen == [1]   # it cut, and never started the next video
+        seen.clear(); autorun.T0 = tm.time() - 1000                     # 17 minutes: a strong moment (above the bar) is cut now, a fair one waits
+        assert autorun.run_is_long() is True
+        autorun.PENDING[:] = [({"id": "a"}, "c", [(autorun.GOOD_RANK - 1, 5.0, "job", 1, {})])]
+        assert autorun.run_is_long() is False
         seen.clear(); autorun.T0 = tm.time() - 60                       # a young run goes on looking
         autorun.try_videos([], {}, "sf", True, 10)
         assert seen == []
     finally:
         autorun.cut_pending, autorun.log, autorun.T0 = saved[:3]; autorun.PENDING[:] = saved[3]
+
+
+def test_streamers_that_deliver_are_looked_at_first():
+    import json, tempfile
+    sf = Path(tempfile.mkdtemp()) / "state.json"
+    st = {}
+    assert autorun.creator_order(["A", "B", "C"], st) == ["A", "B", "C"]                    # no history: the user's order
+    for _ in range(6):
+        autorun.note_creator(st, sf, "A", False)                                           # A never delivers
+    autorun.note_creator(st, sf, "C", True)
+    assert autorun.creator_order(["A", "B", "C"], st) == ["C", "B", "A"]                   # C first, A (6 empty videos) last
+    for _ in range(30):
+        autorun.note_creator(st, sf, "A", True)                                            # A improves: the old misses fade
+    assert autorun.creator_order(["A", "B", "C"], st)[0] == "A" and st["creator_stats"]["a"]["seen"] <= 20
+    assert json.loads(sf.read_text(encoding="utf-8"))["creator_stats"]["c"] == {"seen": 1, "hits": 1}
+    autorun.note_creator(st, sf, "", True)                                                  # a source with no streamer (trending) is not counted
+    assert "" not in st["creator_stats"]
 
 
 if __name__ == "__main__":
