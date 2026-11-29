@@ -586,7 +586,12 @@ def _stage1(v, score, job, n, c, creator):
                     ex = learn.examples() or None
                 except Exception:
                     ex = None
-            win = ai_check.refine_window(CFG, allw, c["start"], c["end"], LIMITS[1], min(12, LIMITS[0]), examples=ex, viewer_picked=bool(v.get("twitch")), reacts=bool((c.get("sig") or {}).get("laugh", 0) > 0.3 or (c.get("sig") or {}).get("voice", 0) > 1.0 or (c.get("sig") or {}).get("swear", 0) > 0.3))
+            bit_args = (CFG, allw, c["start"], c["end"], LIMITS[1], min(12, LIMITS[0]))
+            bit_kw = dict(examples=ex, viewer_picked=bool(v.get("twitch")), reacts=bool((c.get("sig") or {}).get("laugh", 0) > 0.3 or (c.get("sig") or {}).get("voice", 0) > 1.0 or (c.get("sig") or {}).get("swear", 0) > 0.3))
+            win = ai_check.refine_window(*bit_args, **bit_kw)
+            if not win:  # the AI answered nothing usable (busy, a cut-off or malformed answer; two parts ask at the same time): ask once more before the moment is marked down for having no AI read
+                time.sleep(4)
+                win = ai_check.refine_window(*bit_args, **bit_kw)
         except Exception as e:
             win = None; log(f"  AI bit finder unavailable ({str(e)[:60]})")
         if not win and strict and CFG.get("title_writer") == "api":  # nothing real judged this moment (no AI answer): the local score alone is not enough
@@ -778,10 +783,47 @@ def reject(st, sf, vid, days=4):
     sf.write_text(json.dumps(st, indent=1), encoding="utf-8")
 
 
+def job_starts(vid):
+    """Start minutes of the parts of a video that still have a job folder (job names are <lowercase id>-t<minute>-<hash>): earlier runs, from before the parts were remembered."""
+    out = []
+    try:
+        for d in (R / "jobs").iterdir():
+            m = re.match(r"^" + re.escape(str(vid).lower()) + r"-t(\d+)-", d.name)
+            if m:
+                out.append(int(m.group(1)))
+    except OSError:
+        pass
+    return out
+
+
+def seen_starts(st, vid):
+    """Every part of this video looked at before: remembered in the state file, plus the parts that still have a job folder."""
+    return sorted(set(st.get("examined", {}).get(vid, [])) | set(job_starts(vid)))
+
+
+def revisitable(st, vid, hours=12, max_parts=6):
+    """A long video that gave a clip is not finished: when only a few parts of it were looked at (fewer than max_parts) and the last look was over `hours` ago, its other parts
+    may hold more. Unknown videos (short ones, no parts remembered) are never revisited."""
+    seen = seen_starts(st, vid)
+    if not 1 <= len(seen) < max_parts:
+        return False
+    when = st.get("examined_at", {}).get(vid)
+    try:
+        t = dt.datetime.fromisoformat(when) if when else None
+    except ValueError:
+        t = None
+    if t is None:  # looked at before the parts were remembered: the age of its newest job folder
+        try:
+            t = max(dt.datetime.fromtimestamp(d.stat().st_mtime) for d in (R / "jobs").iterdir() if d.name.startswith(str(vid).lower() + "-t"))
+        except (OSError, ValueError):
+            return False
+    return (dt.datetime.now() - t) >= dt.timedelta(hours=hours)
+
+
 def reject_days(st, v):
     """1 day for a long video of which less than half was looked at (and at most 5 parts so far), else 4."""
     mins = (v.get("duration") or 0) / 60
-    seen = len(st.get("examined", {}).get(v.get("id"), []))
+    seen = len(seen_starts(st, v.get("id")))
     return 1 if mins > 25 and seen < 6 and seen * 10 < mins * 0.5 else 4
 
 
@@ -1023,10 +1065,11 @@ def try_videos(vids, st, sf, dry, base_pct, creator=None):
             log(f"  skipping {v['title'][:50]}: on your 'never clip' list"); continue
         progress(base_pct, f"Analysing: {v['channel']} - {v['title'][:50]}")
         log(f"  analysing {v['id']} ({v['duration'] // 60} min, {v['views']} views) {v['title'][:60]}")
-        v["_seen"] = list(st.get("examined", {}).get(v["id"], []))  # the parts of this video looked at in earlier runs (long videos are looked at in other places each time)
+        v["_seen"] = seen_starts(st, v["id"])  # the parts of this video looked at in earlier runs (long videos are looked at in other places each time)
         cands = strong_candidates(v)
         if v.get("_starts") and not v.get("_dl_failed") and not v.get("custom"):
             st.setdefault("examined", {}).setdefault(v["id"], []).extend(v["_starts"])
+            st.setdefault("examined_at", {})[v["id"]] = dt.datetime.now().isoformat(timespec="seconds")
             if len(st["examined"]) > 300:
                 st["examined"].pop(next(iter(st["examined"])))
         if not cands and not v.get("twitch") and yt_blocked():  # download blocked, not a bad video: keep it for later
@@ -1237,7 +1280,8 @@ def _main():
         random.shuffle(creators)
     if not a.creator and not a.manual:  # the --creator test flag and a manual run ignore the daily per-creator limit (it is an Autopilot rule)
         creators = [c for c in creators if not any(norm(c) in d or d in norm(c) for d in skip_ch)]
-    skip_ids = set(st["used_video_ids"]) | set(st["rejected"]) | review_ids()
+    again = {vid for vid in (set(st["used_video_ids"]) | review_ids()) if revisitable(st, vid)} - set(st["rejected"])  # a long video that already gave a clip is looked at again, in other parts, after a day
+    skip_ids = (set(st["used_video_ids"]) | review_ids()) - again | set(st["rejected"])
     # 0) Twitch first: clips the streamers' own audiences made (already picked by viewers), from every streamer on the list plus trending, most viewed first
     tw_only = cfg.get("twitch_clips") == "only"  # Settings: only Twitch clips (made by viewers), no YouTube videos
     tw_off = cfg.get("twitch_clips") == "off"  # Settings: only YouTube videos, no Twitch clips at all

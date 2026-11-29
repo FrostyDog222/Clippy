@@ -1920,6 +1920,33 @@ def test_a_long_video_is_looked_at_in_other_places_each_time():
     assert st["rejected"] == ["b"]                                                                                          # the 1-day one is free again, the 4-day one is not
 
 
+def test_a_webcam_with_three_people_shows_all_of_them_in_the_panel():
+    import cut, facecam
+    faces = [[0.668, 0.771, 0.026, 0.055], [0.809, 0.735, 0.021, 0.047], [0.903, 0.734, 0.027, 0.064]]   # three friends on one couch (fractions of a 1920x1080 frame)
+    w, h, x, y = cut.group_crop(faces, 1920, 1080)
+    assert abs(w / h - cut.W / int(cut.H * 0.38)) < 0.03                                                    # the panel's own shape
+    for f in faces:
+        assert x <= f[0] * 1920 and (f[0] + f[2]) * 1920 <= x + w and y <= f[1] * 1080 and (f[1] + f[3]) * 1080 <= y + h   # every face is inside the crop
+    assert 0 <= x and x + w <= 1920 and 0 <= y and y + h <= 1080
+    one = cut.group_crop([faces[1]], 1920, 1080)                                                            # a single face still gives a valid crop inside the frame
+    assert one[2] + one[0] <= 1920 and one[3] + one[1] <= 1080
+    main = (1555.0, 794.0, 40.0, 50.0)                                                                      # pixels: the main face and two neighbours seen in most frames
+    near = [[(1555.0, 794.0, 40.0, 50.0, 0.9), (1283.0, 832.0, 50.0, 59.0, 0.6), (1735.0, 792.0, 52.0, 69.0, 0.9)] for _ in range(8)]
+    got = facecam.other_faces(near, main, 8)
+    assert len(got) == 2 and sorted(round(g[0]) for g in got) == [1283, 1735]
+    assert facecam.other_faces([[(1555.0, 794.0, 40.0, 50.0, 0.9)]] * 8, main, 8) == []                    # alone: no group
+    assert facecam.other_faces([[(1555.0, 794.0, 40.0, 50.0, 0.9)] * 1 + [(1283.0, 832.0, 50.0, 59.0, 0.6)]] + [[]] * 7, main, 8) == []   # seen in one frame only: not a person sitting there
+
+
+def test_a_long_video_that_gave_a_clip_is_looked_at_again_in_other_parts():
+    old = (dt.datetime.now() - dt.timedelta(hours=30)).isoformat(timespec="seconds")
+    new = (dt.datetime.now() - dt.timedelta(hours=2)).isoformat(timespec="seconds")
+    assert autorun.revisitable({"examined": {"zz_a": [22, 74]}, "examined_at": {"zz_a": old}}, "zz_a") is True          # two parts seen, a day and a half ago: another look
+    assert autorun.revisitable({"examined": {"zz_a": [22, 74]}, "examined_at": {"zz_a": new}}, "zz_a") is False         # looked at two hours ago: not yet
+    assert autorun.revisitable({"examined": {"zz_a": [1, 2, 3, 4, 5, 6]}, "examined_at": {"zz_a": old}}, "zz_a") is False   # six parts seen: enough
+    assert autorun.revisitable({}, "zz_never") is False and autorun.revisitable({"examined": {}}, "zz_never") is False   # unknown (a short video): never
+
+
 def test_channels_found_by_trending_that_deliver_are_suggested():
     import tempfile, json
     sf = Path(tempfile.mkdtemp()) / "state.json"; st = {}

@@ -20,10 +20,12 @@ MAX_NUDGE, MAX_CHANNEL, MAX_KIND = 1.5, 0.6, 0.4
 POSTED_WEIGHT = 0.5  # a clip you posted without rating it counts as half a 👍
 # polish 4 (2026-11-22): the old 21 signals were too many for ~50 ratings (cross-validated AUC 0.33 = worse than guessing). These four held up: the AI's read of the bit, what the frames
 # show, whether the streamer is on the user's list, and a 20-30 s clip (cross-validated AUC about 0.65, shuffled-ratings p about 0.1 on the first 47 ratings).
-KEYS = ["win", "frames", "in_list", "len2030"]
+# polish 5 (2026-11-30, 291 ratings, 5-fold cross-validated AUC 0.60 -> 0.68): two more signals held up, non-stop talking (a penalty) and a clip viewers made on Twitch (a plus).
+# Swearing, laughter, loudness and an excited voice were tried and made it worse (0.67): they do not tell the clips you like from the ones you do not.
+KEYS = ["win", "frames", "in_list", "len2030", "wps_hi", "twitch"]
 OLD_KEYS = ["win", "frames", "ai", "score", "penalty", "seconds", "twitch", "live", "views_log", "wps", "sig.loud", "sig.hype", "sig.motion", "sig.voice", "sig.laugh", "sig.swear",
            "sig.novel", "sig.rate", "sig.chat", "sig.game", "nonen"]
-LABELS = {"in_list": "streamers on your list", "len2030": "clips of 20-30 seconds", "win": "the AI's funny / watchable score", "frames": "what the frames show", "ai": "the AI window score", "score": "the energy of the moment", "penalty": "few quality penalties",
+LABELS = {"in_list": "streamers on your list", "len2030": "clips of 20-30 seconds", "wps_hi": "non-stop talking", "win": "the AI's funny / watchable score", "frames": "what the frames show", "ai": "the AI window score", "score": "the energy of the moment", "penalty": "few quality penalties",
           "seconds": "longer clips", "twitch": "clips viewers made on Twitch", "live": "clips from live streams", "views_log": "popular sources", "wps": "fast talking", "sig.loud": "loud moments",
           "sig.hype": "hype words", "sig.motion": "action on screen", "sig.voice": "an excited voice", "sig.laugh": "laughter", "sig.swear": "swearing",
           "sig.novel": "unusual / glitchy things", "sig.rate": "fast speech", "sig.chat": "chat reactions", "sig.game": "talk about the game", "nonen": "speech that is not English"}
@@ -177,6 +179,7 @@ def vec(features):
     f = dict(flat(features))
     sec = f.get("seconds")
     f["len2030"] = (1.0 if 20 <= float(sec) <= 30 else 0.0) if sec else None  # the length band the ratings favoured
+    f["wps_hi"] = (1.0 if f["wps"] > 1.5 else 0.0) if f.get("wps") is not None else None  # non-stop talking (over 1.5 words a second): 32-34% of those clips were liked, against 51% of the calmer ones (291 ratings)
     ch = (features or {}).get("channel")
     try:
         import pick_rules

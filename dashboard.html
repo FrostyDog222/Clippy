@@ -485,7 +485,7 @@ function renderLangs(){const sel=draft.languages=Array.isArray(draft.languages)?
 let o='<span class="chip opt '+(sel.length?'':'sel')+'" onclick="pickLang(\'\')">Any language</span>';
 Object.entries(LANGSET).forEach(([c,n])=>o+='<span class="chip opt '+(sel.includes(c)?'sel':'')+'" onclick="pickLang(\''+c+'\')">'+n+'</span>');$('langs').innerHTML=o;langNote();renderTr();try{renderGpu()}catch(e){}}
 // Faster speech recognition on a graphics card (optional): NVIDIA libraries (official, pip) and the Vulkan route for AMD / Intel / NVIDIA (unofficial program, pinned file)
-function renderGpu(){const g=window.GPU;if(!g||!$('gpubox'))return;const I=g.info||{},st=g.state||{},L=draft.languages||[],small=L.length===1&&L[0]==='en',size=small?'small':'medium';
+function renderGpu(){const g=window.GPU;if(!g||!$('gpubox'))return;const pill=(c,t)=>'<span class="kl '+c+'">'+t+'</span> ',I=g.info||{},st=g.state||{},L=draft.languages||[],small=L.length===1&&L[0]==='en',size=small?'small':'medium';
 $('gpuhw').textContent=g.pending?'Looking for graphics cards...':(g.gpus&&g.gpus.length?'Graphics: '+g.gpus.join(', '):'No graphics card found');
 $('gpunv').innerHTML=g.nvidia?'<div style="margin-top:8px"><b>NVIDIA card:</b> '+(g.nvidia_ready?pill('g','Installed: used automatically'):'<button class="btn" type="button" '+(g.busy?'disabled ':'')+'onclick="gpuInstall(\'nvidia\')">Install NVIDIA GPU support</button> <span class="hint">NVIDIA\'s own libraries from PyPI, about '+(I.nvidia_mb||1000)+' MB.</span>')+'</div>':'';
 const ready=g.vulkan&&g.vulkan[size];

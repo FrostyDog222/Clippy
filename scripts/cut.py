@@ -231,6 +231,30 @@ def panel_crop(box, face, sw, sh, ph=int(H * 0.38), zoom=3.4):
     return ev(cw), ev(ch), ev(x0), ev(y0)
 
 
+def group_crop(faces, sw, sh, ph=int(H * 0.38)):
+    """The webcam panel when two or three people sit in the webcam: one crop of the panel's shape that holds all of them (shoulders included), instead of a close-up of
+    one face with the others cut off. faces are fractions of the source frame; returns (w, h, x, y) in source pixels."""
+    A = W / ph
+    x0 = min(f[0] for f in faces) * sw; x1 = max(f[0] + f[2] for f in faces) * sw
+    y0 = min(f[1] for f in faces) * sh; y1 = max(f[1] + f[3] for f in faces) * sh
+    fw = max(f[2] for f in faces) * sw; fh = max(f[3] for f in faces) * sh
+    x0, x1 = x0 - 0.9 * fw, x1 + 0.9 * fw          # room for the shoulders either side
+    y0, y1 = y0 - 0.8 * fh, y1 + 1.6 * fh          # hair above, chest below
+    cw, ch = x1 - x0, y1 - y0
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    if cw / ch < A:
+        cw = ch * A
+    else:
+        ch = cw / A
+    if cw > sw:
+        cw = sw; ch = cw / A
+    if ch > sh:
+        ch = sh; cw = ch * A
+    nx = min(max(cx - cw / 2, 0), sw - cw); ny = min(max(cy - ch / 2, 0), sh - ch)
+    ev = lambda v: int(v) // 2 * 2
+    return ev(cw), ev(ch), ev(nx), ev(ny)
+
+
 CAM_CLEAN = "hqdn3d=2:1.5:3:3"      # light noise cleanup of the webcam picture before it is enlarged (webcams are grainy)
 CAM_SHARP = "unsharp=5:5:0.5:3:3:0.0"  # a little sharpening after the enlargement (picture only, no colour change)
 
@@ -334,7 +358,7 @@ def main():
     words = load_json(d / "transcript.json")
     out = d / "edits"; out.mkdir(exist_ok=True)
     layout, cam, side = a.layout, a.cam, 'right'
-    face_expr, face_frac = None, None
+    face_expr, face_frac, gfaces = None, None, None
     if layout in ('react', 'facecam') and cam == 'auto':
         from facecam import find_cam
         r = find_cam(c['source'], s0, e0)
@@ -372,6 +396,7 @@ def main():
                 bx = [min(max(0.0, cx - bw / 2), 1 - bw), min(max(0.0, cy - bh / 2), 1 - bh), bw, bh]
             cam = ':'.join(f'{v:.4f}' for v in bx)
             face_frac = r.get('face')
+            gfaces = r.get('faces')  # two or three people in the webcam
             side = 'left' if r['box'][0] + r['box'][2] / 2 < 0.5 else 'right'
             print(f"facecam: {r.get('mode')} box {cam} ({r.get('summary', '')})")
         else:
@@ -431,8 +456,12 @@ def main():
         try:
             from common import ffprobe as _fp
             _vs = [x for x in _fp(c['source'])['streams'] if x.get('codec_type') == 'video'][0]
-            fc = panel_crop([float(t) for t in cam.split(':')], face_frac, int(_vs['width']), int(_vs['height']), zoom=3.4 if r.get('mode') == 'cam' else 2.9)  # no clean cam border found: a bit tighter so less of the game around a small corner cam shows
-            print(f"facecam: face-centred panel crop {fc}")
+            if gfaces and len(gfaces) >= 2:
+                fc = group_crop(gfaces, int(_vs['width']), int(_vs['height']))
+                print(f"facecam: {len(gfaces)} people in the webcam: one panel crop holding all of them {fc}")
+            else:
+                fc = panel_crop([float(t) for t in cam.split(':')], face_frac, int(_vs['width']), int(_vs['height']), zoom=3.4 if r.get('mode') == 'cam' else 2.9)  # no clean cam border found: a bit tighter so less of the game around a small corner cam shows
+                print(f"facecam: face-centred panel crop {fc}")
         except Exception as ex:
             print(f"facecam: face-centred crop not possible ({str(ex)[:60]}), using the cam box")
     blur_x = None

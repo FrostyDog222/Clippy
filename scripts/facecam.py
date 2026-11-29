@@ -114,6 +114,30 @@ def stable_face(dets, n):
     return np.median(arr[:, :4], axis=0), len(best)
 
 
+def other_faces(dets, main, n):
+    """The OTHER people sitting next to the main webcam face (a webcam with two or three people in it): stable faces of a similar size, on about the same line and
+    within a few face widths of the main one, seen in at least a third of the frames. Returns pixel boxes [(x, y, w, h)], the main face not included."""
+    mx, my, mw, mh = main
+    flat = [(i, d) for i, ds in enumerate(dets) for d in ds]
+    cands = [(i, d) for i, d in flat if 0.5 < d[2] / mw < 2.0 and abs((d[1] + d[3] / 2) - (my + mh / 2)) < 1.6 * mh
+             and 0.8 * mw < abs((d[0] + d[2] / 2) - (mx + mw / 2)) < 9.0 * mw]   # a different place than the main face, not too far away
+    out, need = [], max(2, int(n * 0.35))
+    taken = []
+    for _, seed in cands:
+        if any(abs((seed[0] + seed[2] / 2) - tx) < 0.9 * seed[2] for tx in taken):
+            continue
+        members = {}
+        for i, d in cands:
+            if abs((d[0] + d[2] / 2) - (seed[0] + seed[2] / 2)) < 0.9 * max(seed[2], d[2]) and abs((d[1] + d[3] / 2) - (seed[1] + seed[3] / 2)) < 0.9 * max(seed[3], d[3]):
+                if i not in members or d[4] > members[i][4]:
+                    members[i] = d
+        if len(members) >= need:
+            arr = np.array(list(members.values()))
+            out.append(tuple(float(v) for v in np.median(arr[:, :4], axis=0)))
+            taken.append(out[-1][0] + out[-1][2] / 2)
+    return out[:3]
+
+
 def edge_map(frames):
     """Median over frames of gradient magnitude per frame: keeps only static edges."""
     gs = []
@@ -499,6 +523,11 @@ def find_cam(video, start=None, end=None):
         return {"mode": "none", "confidence": 0.0, "face": fracface, "face_track": track,
                 "reason": "stable face is huge (full-frame talking head, not a webcam overlay)"}
     stab = hits / len(frames)
+    try:  # a webcam with two or three people in it: all of them go into the panel (see cut.py group_crop)
+        extra = other_faces(detect_faces(frames, score=0.45), (fx, fy, fw, fh), len(frames))  # (a looser detector for the neighbours: a bearded or turned face scores lower)
+    except Exception:
+        extra = []
+    group = [[round(f[0] / w, 4), round(f[1] / h, 4), round(f[2] / w, 4), round(f[3] / h, 4)] for f in [(fx, fy, fw, fh)] + extra] if extra else None
 
     r = find_rect(frames, face)
     L, R, T, B = r["L"], r["R"], r["T"], r["B"]
@@ -526,7 +555,7 @@ def find_cam(video, start=None, end=None):
                 r["notes"] = list(r["notes"]) + [f"snap failed: {ex}"]
             box =[round(L / w, 4), round(T / h, 4), round(bw / w, 4), round(bh / h, 4)]
             conf = round(min(1.0, 0.55 + 0.25 * stab + 0.2 * (1 if n_found == 4 else 0.5)), 2)
-            return {"mode": "cam", "box": box, "face": fracface, "confidence": conf,
+            return {"mode": "cam", "box": box, "face": fracface, "faces": group, "confidence": conf,
                     "reason": f"face stable in {hits}/{len(frames)} frames, rectangle edges found on {n_found}/4 sides {r['notes']}",
                     "summary": f"cam: {where(box)}"}
     # fallback: tight 16:9 crop around the face (about 3x face width)
@@ -541,7 +570,7 @@ def find_cam(video, start=None, end=None):
         track = track_face(video, start, end, face)
     except Exception:
         track = []
-    return {"mode": "face", "box": box, "face": fracface, "confidence": conf, "face_track": track,
+    return {"mode": "face", "box": box, "face": fracface, "faces": group, "confidence": conf, "face_track": track,
             "reason": f"face stable in {hits}/{len(frames)} frames but no clean rectangle ({n_found}/4 sides found); face-centred crop",
             "summary": f"face (no cam border): {where(box)}"}
 

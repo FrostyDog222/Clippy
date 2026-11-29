@@ -159,8 +159,20 @@ def transcribe(wav, d):
         pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
 
     def run_on(device):
-        model = load_whisper(device, whisper_size())  # the compute type comes from what this PC's device supports; a bigger model for languages other than English
+        size = whisper_size()  # a bigger model for languages other than English
         al_p = allowed_langs()
+        model = None
+        if size != "small" and al_p and "en" in al_p and len(pcm) > 16000 * 180:
+            try:  # English is one of the wanted languages (for example English videos with translated captions): a quick look with the fast model first; clearly English speech needs only that model, about 3x faster than the bigger one
+                sm = load_whisper(device, "small")
+                g0 = [sm.detect_language(pcm[int(len(pcm) * f):int(len(pcm) * f) + 16000 * 30])[:2] for f in (0.25, 0.5, 0.75)]
+                if all(g[0] == "en" and float(g[1]) >= 0.85 for g in g0):
+                    model, size = sm, "small"
+                    print("clearly English: the fast speech model is enough")
+            except Exception as e:
+                print(f"English quick check skipped ({str(e)[:60]})")
+        if model is None:
+            model = load_whisper(device, size)  # the compute type comes from what this PC's device supports
         probe_ok = False  # two of the three samples are clearly in the language you picked: only then is the language forced (a forced language makes the speech recognition write a made-up transcript for a video in another language, and reports it as yours)
         if al_p and len(pcm) > 16000 * 180:  # a quick look first (three 30-second samples): a video clearly in a language you did not pick is not worth minutes of speech recognition
             try:
@@ -172,7 +184,7 @@ def transcribe(wav, d):
                 probe_ok = sum(1 for g in got if g[0] in al_p and float(g[1]) >= 0.6) >= 2
             except Exception as e:
                 print(f"quick language check skipped ({str(e)[:60]})")
-        big = whisper_size() != "small"  # the bigger model is slow on a CPU: greedy decoding (no beam search) + the language you picked (no detection) is several times faster
+        big = size != "small"  # the bigger model is slow on a CPU: greedy decoding (no beam search) + the language you picked (no detection) is several times faster
         al0 = allowed_langs()
         fast = dict(beam_size=1, best_of=1, condition_on_previous_text=False) if big else {}
         if big and al0 and len(al0) == 1 and probe_ok:
