@@ -1975,6 +1975,23 @@ def test_the_graphics_card_option_is_off_by_default_and_every_download_is_verifi
         g.vk_transcribe(tmp / "a.wav", "small", exe=exe, model=mdl, runner=lambda cmd, **kw: type("R", (), {"returncode": 1, "stdout": "", "stderr": "boom"})()); assert False
     except RuntimeError:
         pass                                                                                                         # a failing program raises: the caller goes on with the CPU
+    seen_env = {}
+    real_run, real_ready = g.subprocess.run, g.nvidia_ready
+    g.subprocess.run = lambda cmd, **kw: seen_env.update(kw.get("env") or {}) or type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+    g.nvidia_ready = lambda: True
+    sf_ = g.STATE; g.STATE = tmp / "gpu_state.json"
+    try:
+        assert g.install_nvidia(py="python")[0] and seen_env.get("CLIPPY_ALLOW_PYPI") == "1"                       # the network guard lets this one pip call reach PyPI
+    finally:
+        g.subprocess.run, g.nvidia_ready, g.STATE = real_run, real_ready, sf_
+    flag_seen = {}
+    real_inner = g._install_vulkan
+    g._install_vulkan = lambda sizes, opener: flag_seen.update(gh=os.environ.get("CLIPPY_ALLOW_GITHUB"), hf=os.environ.get("CLIPPY_ALLOW_HF")) or (True, "ok")
+    try:
+        g.install_vulkan(("small",))
+    finally:
+        g._install_vulkan = real_inner
+    assert flag_seen == {"gh": "1", "hf": "1"} and "CLIPPY_ALLOW_GITHUB" not in os.environ and "CLIPPY_ALLOW_HF" not in os.environ   # GitHub / Hugging Face are opened only during the install
     assert g.VK_PROGRAM["sha256"] and len(g.VK_PROGRAM["sha256"]) == 64 and all(len(m["sha256"]) == 64 for m in g.VK_MODELS.values())
 
 

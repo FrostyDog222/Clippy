@@ -136,7 +136,9 @@ def install_nvidia(py=None):
     py = py or str(R / ".venv" / "Scripts" / "python.exe")
     set_state(what="nvidia", pct=5, msg="Downloading NVIDIA's CUDA libraries from PyPI (about 1 GB, this takes a few minutes)...", done=False, error="")
     try:
-        r = subprocess.run([py, "-m", "pip", "install", "--disable-pip-version-check", *NVIDIA_PACKAGES], capture_output=True, text=True, timeout=3600, creationflags=NOWIN)
+        # Clippy's network guard blocks everything but the sites it needs: PyPI is opened for this one pip call, which you started with a button
+        r = subprocess.run([py, "-m", "pip", "install", "--disable-pip-version-check", *NVIDIA_PACKAGES], capture_output=True, text=True, timeout=3600, creationflags=NOWIN,
+                           env={**os.environ, "CLIPPY_ALLOW_PYPI": "1"})
         ok = r.returncode == 0 and nvidia_ready()
         msg = "NVIDIA libraries installed: the speech recognition uses your NVIDIA card from the next run." if ok else "The install did not finish: " + (r.stderr or r.stdout)[-200:]
     except Exception as e:
@@ -164,6 +166,17 @@ def vk_ready(size="small"):
 
 def install_vulkan(sizes=("small",), opener=None):
     """Program (18 MB) + the model files asked for, each pinned and verified. Returns (ok, message)."""
+    flags = ("CLIPPY_ALLOW_GITHUB", "CLIPPY_ALLOW_HF")   # Clippy's network guard opens GitHub and Hugging Face only while this install (started by a button) runs
+    for f in flags:
+        os.environ[f] = "1"
+    try:
+        return _install_vulkan(sizes, opener)
+    finally:
+        for f in flags:
+            os.environ.pop(f, None)
+
+
+def _install_vulkan(sizes, opener):
     try:
         if not vk_exe():
             set_state(what="vulkan", pct=2, msg="Downloading the Vulkan speech program (18 MB)...", done=False, error="")

@@ -56,7 +56,7 @@ def allowed_suffixes():
     if os.environ.get("CLIPPY_ALLOW_UPDATE"):  # only scripts/update_clippy.py: the public Clippy repo (version check + code download)
         out += ("api.github.com", "codeload.github.com")
     if os.environ.get("CLIPPY_ALLOW_GITHUB"):
-        out += ("github.com", "raw.githubusercontent.com", "media.githubusercontent.com", "objects.githubusercontent.com")
+        out += ("github.com", "raw.githubusercontent.com", "media.githubusercontent.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")  # (release downloads are redirected to one of these)
     return tuple(out)
 
 
