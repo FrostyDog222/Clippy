@@ -20,10 +20,10 @@ def ts(t):
 
 
 import re as _re
-_SLURS = _re.compile(r"\b(nigg\w*|n[i1]gg?a\w*|f[a@]gg?\w*|retard\w*|tranny\w*|chink\w*|spic\w*|kike\w*)\b", _re.I)
+_SLURS = _re.compile(r"\b(nigg\w*|n[i1]gg?a\w*|f[a@]gg?\w*|retard\w*|tranny\w*|chink\w*|spic\w*|kike\w*|jidan\w*|ț[iî]g[aă]n\w*|poponar\w*|handicapat\w*|retardat\w*)\b", _re.I)  # + Romanian
 
 
-_SWEARS = _re.compile(r"\b(fuck\w*|motherfuck\w*|shit\w*|bitch\w*|cunt\w*|dick\w*|pussy\w*|asshole\w*|bastard\w*|whore\w*|slut\w*)\b", _re.I)
+_SWEARS = _re.compile(r"\b(fuck\w*|motherfuck\w*|shit\w*|bitch\w*|cunt\w*|dick\w*|pussy\w*|asshole\w*|bastard\w*|whore\w*|slut\w*|pul[aăeiu]|pizd\w*|mui[ei]\w*|f[uû]t(?:u|e|ut|ui|ere|eți|ând)|c[aă]c[aă][tț]\w*|rahat\w*|curv\w*|dracu\w*)\b", _re.I)  # + Romanian (the same words as the title masking in textutil.py)
 
 
 def _mask(m):

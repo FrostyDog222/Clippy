@@ -1787,6 +1787,46 @@ def test_a_multi_clip_run_stops_analysing_once_there_are_enough_strong_moments()
         autorun.PENDING[:] = saved[0]; autorun.GOOD_RANK, autorun.MADE = saved[1], saved[2]
 
 
+def test_the_progress_message_is_refreshed_while_a_long_step_runs():
+    import time as tm
+    calls, saved_run, saved_hb = [], autorun.subprocess.run, dict(autorun._HB)
+    try:
+        autorun.subprocess.run = lambda *a, **k: calls.append(a[0][-2:])
+        autorun._HB.update(msg="Analysing", t=tm.time() - 200); autorun.beat()
+        assert calls == [[str(autorun.LAST_PCT), "Analysing"]], calls   # an old message is written again
+        autorun.beat()
+        assert len(calls) == 1                                           # a fresh one is left alone
+        autorun._HB.update(msg="", t=0.0); autorun.beat()
+        assert len(calls) == 1                                           # nothing to repeat once the run is over
+    finally:
+        autorun.subprocess.run = saved_run; autorun._HB.clear(); autorun._HB.update(saved_hb)
+
+
+def test_romanian_swears_and_slurs_are_masked_in_burned_in_captions():
+    import cut
+    assert cut.clean("ce pizda mea") == "ce p**** mea" and cut.clean("băi, căcat") == "băi, c****" and cut.clean("mă-ta e curva") == "mă-ta e c****"
+    assert cut.clean("un țigan") != "un țigan" and cut.clean("un țigan", profanity=True) != "un țigan"   # slurs are masked even when swearing is allowed
+    assert cut.clean("ce pui bun, fotbal și fut" + "bol") == "ce pui bun, fotbal și fut" + "bol"           # ordinary words are left alone
+    assert cut.clean("fuck this") == "f*** this"
+
+
+def test_a_long_run_cuts_what_it_holds_before_looking_at_another_video():
+    import time as tm
+    saved = autorun.cut_pending, autorun.log, autorun.T0, list(autorun.PENDING)
+    seen = []
+    try:
+        autorun.log = lambda *a, **k: None
+        autorun.cut_pending = lambda dry, n=None: seen.append(1) or 0
+        autorun.PENDING[:] = [({"id": "a"}, "c", [(8.0, 5.0, "job", 1, {})])]
+        autorun.T0 = tm.time() - 2000                                   # the run is 33 minutes old
+        assert autorun.try_videos([{"id": "next", "title": "t", "channel": "c", "duration": 600}], {}, "sf", True, 10) == 0 and seen == [1]   # it cut, and never started the next video
+        seen.clear(); autorun.T0 = tm.time() - 60                       # a young run goes on looking
+        autorun.try_videos([], {}, "sf", True, 10)
+        assert seen == []
+    finally:
+        autorun.cut_pending, autorun.log, autorun.T0 = saved[:3]; autorun.PENDING[:] = saved[3]
+
+
 if __name__ == "__main__":
     fails = 0
     before = _snapshot()

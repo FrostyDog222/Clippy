@@ -40,6 +40,17 @@ CFG = {}  # loaded config (title_writer: template | claude | api)
 
 def log(msg):
     print(time.strftime("%H:%M:%S  ") + str(msg), flush=True)  # every log line starts with the time
+    beat()
+
+
+_HB = {"msg": "", "t": 0.0}  # the last progress message of this run and when it was written: repeated every 90 s so a long step never looks like a dead run
+
+
+def beat():
+    """Re-write the current progress message (new time stamp) when it is more than 90 seconds old. The dashboard treats a message older than 45 minutes as 'no run going'."""
+    if _HB["msg"] and time.time() - _HB["t"] > 90:
+        _HB["t"] = time.time()
+        subprocess.run([PY, str(R / "scripts" / "progress.py"), str(LAST_PCT), _HB["msg"]])
 
 
 LAST_PCT = 10
@@ -49,6 +60,7 @@ def progress(pct, msg):
     global LAST_PCT
     if pct > 0:
         LAST_PCT = pct
+    _HB["msg"], _HB["t"] = (msg, time.time()) if 0 < pct < 100 else ("", 0.0)
     subprocess.run([PY, str(R / "scripts" / "progress.py"), str(pct), msg])
 
 
@@ -251,7 +263,10 @@ def strong_candidates(v):
     try:
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=len(plans)) as ex:
-            results = list(ex.map(_one, plans))
+            futs = [ex.submit(_one, e) for e in plans]
+            while not all(f.done() for f in futs):  # (the speech recognition is silent for many minutes: keep the progress message fresh)
+                time.sleep(5); beat()
+            results = [f.result() for f in futs]
     finally:
         _os.environ.pop("CLIPPY_ASR_THREADS", None)
     for k_, (extra, r) in enumerate(zip(plans, results)):
@@ -869,6 +884,11 @@ def try_videos(vids, st, sf, dry, base_pct, creator=None):
     """Analyse videos in order; for each, try its 3 best strong moments. Returns an exit code if it posted/dry-ran, else None."""
     misses = 0  # videos of this streamer that gave nothing, in a row
     for v in vids:
+        if PENDING and time.time() - T0 > 1500:  # the run has taken long and holds a moment that passed the checks: cut it now instead of looking at one more video
+            log("  the run has taken long: cutting what it has found")
+            code = cut_pending(dry)
+            if code is not None:
+                return code
         if creator and misses >= 2:  # two empty videos in a row: the rest of this streamer's list is unlikely to be better (and each long video costs 15+ minutes)
             log(f"  two videos of {creator} in a row had nothing worth cutting: moving on to the next streamer")
             return None
