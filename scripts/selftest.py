@@ -37,6 +37,8 @@ def _snapshot():
 
 
 import ai_check, ai_title, autorun, learn  # noqa: E402
+import common as _common  # noqa: E402
+_common.ytdlp_json = lambda *a, **k: {}  # the tests never ask YouTube anything (a long video's replay graph, for one)
 
 
 def words(sentences, t=90.0):
@@ -1863,6 +1865,117 @@ def test_long_videos_are_sliced_at_the_most_replayed_parts():
     assert autorun.heat_starts(heat, 20, 2) == [0, 10]                  # peaks at minute 2 and 6 are less than 10 minutes apart: the next is used, all inside the video
     assert autorun.heat_starts(heat, 20, 5) is None                     # not enough room for five slices: the fixed spots are used
     assert autorun.heat_starts(None, 120, 2) is None and autorun.heat_starts([], 120, 2) is None
+
+
+def test_captions_can_be_translated_into_another_language():
+    import captions_translate as ct, json as _j, textutil, common
+    words = [{"w": "Hello", "s": 0.0, "e": 0.4}, {"w": "there.", "s": 0.4, "e": 0.9}, {"w": "Nice", "s": 2.0, "e": 2.3}, {"w": "car", "s": 2.3, "e": 2.7}]
+    assert [len(s) for s in ct.segments(words)] == [2, 2]                           # a sentence end and a pause each end a line
+    seen = []
+    def fake(cfg, prompt):
+        seen.append(prompt); return '```json\n["Salut acolo.", "Mașină frumoasă"]\n```'
+    out = ct.translate_words(words, "Romanian", {}, ask=fake)
+    assert [w["w"] for w in out] == ["Salut", "acolo.", "Mașină", "frumoasă"]
+    assert out[0]["s"] == 0.0 and out[1]["e"] <= 0.9 + 0.01 and out[2]["s"] == 2.0 and out[3]["e"] <= 2.7 + 0.01   # each line stays inside the time it was spoken
+    assert all(a["e"] <= b["s"] + 0.01 for a, b in zip(out, out[1:]))
+    assert "Romanian" in seen[0] and "Hello there." in seen[0]
+    assert ct.translate_words(words, "Romanian", {}, ask=lambda c, p: '["only one"]') is None   # the wrong number of lines: the original captions are kept
+    assert ct.translate_words(words, "Romanian", {}, ask=lambda c, p: None) is None           # no AI set up
+    saved = autorun.CFG
+    try:
+        autorun.CFG = {"translate_english": True, "languages": ["ro"]}
+        assert autorun.caption_args({}) == ["--caption-lang", "ro"] and autorun.caption_args({"has_caps": True}) == ["--captions", "none"]   # one language picked: that one
+        assert textutil.allowed_languages(autorun.CFG) == ["ro", "en"] and common.allowed_langs(autorun.CFG) == ["ro", "en"]                 # English videos are looked for too
+        autorun.CFG = {"translate_english": True, "languages": ["ro", "es"], "caption_language": "es"}
+        assert autorun.caption_args({}) == ["--caption-lang", "es"]                                                                         # several picked: the one chosen, never all of them
+        autorun.CFG = {"translate_english": True, "languages": ["ro", "es"], "caption_language": "fr"}
+        assert textutil.caption_target(autorun.CFG) == "ro"                                                                                 # a choice that is not picked falls back to the first picked
+        autorun.CFG = {"translate_english": False, "languages": ["ro"], "caption_language": "ro"}
+        assert autorun.caption_args({}) == [] and textutil.allowed_languages(autorun.CFG) == ["ro"]                                         # off by default: nothing changes
+        autorun.CFG = {"translate_english": True, "languages": ["en"]}
+        assert autorun.caption_args({}) == []                                                                                               # only English picked: nothing to translate into
+    finally:
+        autorun.CFG = saved
+
+
+def test_a_long_video_is_looked_at_in_other_places_each_time():
+    heat = [{"start_time": i * 600.0, "end_time": i * 600.0 + 600, "value": v} for i, v in enumerate([0.2, 1.0, 0.3, 0.9, 0.2, 0.8, 0.1, 0.1, 0.1, 0.1])]   # a 100-minute video, peaks around minutes 15, 35, 55
+    first = autorun.pick_slices(heat, 100, 2, 10, [], False)
+    assert len(first) == 2 and all(0 <= m <= 90 for m in first) and abs(first[0] - first[1]) >= 10
+    second = autorun.pick_slices(heat, 100, 2, 10, first, False)
+    assert second and all(abs(m - o) >= 10 for m in second for o in first)                        # never the same place twice
+    seen = list(first) + list(second)
+    for _ in range(12):
+        nxt = autorun.pick_slices(heat, 100, 2, 10, seen, False)
+        if not nxt:
+            break
+        seen += nxt
+    assert autorun.pick_slices(heat, 100, 2, 10, seen, False) == []                                # when nothing new is left it says so
+    assert autorun.pick_slices(None, 100, 1, 6, [], False) and len(autorun.pick_slices(None, 100, 3, 10, [], True)) == 3   # no replay graph: spread-out spots
+    assert autorun.reject_days({"examined": {"a": [10, 40]}}, {"id": "a", "duration": 6000}) == 1                         # 20 of 100 minutes seen: another look tomorrow
+    assert autorun.reject_days({"examined": {"a": [10, 40, 60, 80, 20, 30]}}, {"id": "a", "duration": 36000}) == 4         # six parts seen already
+    assert autorun.reject_days({}, {"id": "b", "duration": 600}) == 4                                                       # a short video: as before
+    st = {"rejected": ["a", "b"], "rejected_at": {"a": (dt.datetime.now() - dt.timedelta(days=2)).isoformat(), "b": (dt.datetime.now() - dt.timedelta(days=2)).isoformat()}, "rejected_days": {"a": 1}}
+    autorun.expire_rejected(st)
+    assert st["rejected"] == ["b"]                                                                                          # the 1-day one is free again, the 4-day one is not
+
+
+def test_channels_found_by_trending_that_deliver_are_suggested():
+    import tempfile, json
+    sf = Path(tempfile.mkdtemp()) / "state.json"; st = {}
+    autorun.note_discovered(st, sf, {"channel": "Danu Vlogs"}, None); autorun.note_discovered(st, sf, {"channel": "Danu Vlogs"}, None)
+    autorun.note_discovered(st, sf, {"channel": "On List"}, "On List"); autorun.note_discovered(st, sf, {"channel": "Link", "custom": True}, None)
+    assert st["discovered"] == {"Danu Vlogs": 2} and json.loads(sf.read_text(encoding="utf-8"))["discovered"] == {"Danu Vlogs": 2}   # only channels from trending, never a listed streamer or a link
+
+
+def test_the_graphics_card_option_is_off_by_default_and_every_download_is_verified():
+    import gpu_speech as g, tempfile, io, json as _j, zipfile, hashlib
+    assert g.want_vulkan({}) is None and g.want_vulkan({"use_vulkan": False}) is None                       # off unless switched on
+    assert g.want_vulkan({"use_vulkan": True, "languages": ["ro"]}) is None                                 # switched on but nothing installed: the normal engine is used
+    tmp = Path(tempfile.mkdtemp())
+    data = b"x" * 5000
+    good = hashlib.sha256(data).hexdigest()
+    class Resp(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    op = lambda req, timeout=0: Resp(data)
+    assert g.download("https://example.com/a.bin", tmp / "a.bin", len(data), good, opener=op).read_bytes() == data      # the pinned file is accepted
+    try:
+        g.download("https://example.com/b.bin", tmp / "b.bin", len(data), "0" * 64, opener=op); assert False
+    except ValueError:
+        assert not (tmp / "b.bin").exists() and not list(tmp.glob("b.bin*"))                                          # a different file is refused and deleted
+    try:
+        g.download("http://example.com/c.bin", tmp / "c.bin", len(data), good, opener=op); assert False
+    except ValueError:
+        pass                                                                                                         # plain http is refused
+    try:
+        g.download("https://example.com/d.bin", tmp / "d.bin", 100, good, opener=op); assert False
+    except ValueError:
+        assert not list(tmp.glob("d.bin*"))                                                                         # more data than announced: stopped
+    zbad = tmp / "bad.zip"
+    with zipfile.ZipFile(zbad, "w") as z:
+        z.writestr("../evil.txt", "x")
+    try:
+        g.safe_extract(zbad, tmp / "out"); assert False
+    except ValueError:
+        assert not (tmp / "evil.txt").exists()                                                                       # a zip cannot write outside its folder
+    zok = tmp / "ok.zip"
+    with zipfile.ZipFile(zok, "w") as z:
+        z.writestr("Release/whisper-cli.exe", "x")
+    g.safe_extract(zok, tmp / "out2"); assert (tmp / "out2" / "Release" / "whisper-cli.exe").exists()
+    doc = {"result": {"language": "ro"}, "transcription": [{"text": " Salut", "offsets": {"from": 0, "to": 400}}, {"text": ",", "offsets": {"from": 400, "to": 450}},
+                                                           {"text": " [MUSIC]", "offsets": {"from": 450, "to": 900}}, {"text": " lume", "offsets": {"from": 900, "to": 1500}}]}
+    assert g.parse_words(doc) == ([{"w": "Salut,", "s": 0.0, "e": 0.45}, {"w": "lume", "s": 0.9, "e": 1.5}], "ro")    # one word per entry, punctuation joined, [MUSIC] dropped
+    exe = tmp / "whisper-cli.exe"; exe.write_text("x"); mdl = tmp / "m.bin"; mdl.write_text("x")
+    def fake_run(cmd, **kw):
+        out = cmd[cmd.index("-of") + 1] + ".json"; Path(out).write_text(_j.dumps(doc), encoding="utf-8")
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+    assert g.vk_transcribe(tmp / "a.wav", "small", exe=exe, model=mdl, runner=fake_run)[1] == "ro"                  # the program's output is read back
+    try:
+        g.vk_transcribe(tmp / "a.wav", "small", exe=exe, model=mdl, runner=lambda cmd, **kw: type("R", (), {"returncode": 1, "stdout": "", "stderr": "boom"})()); assert False
+    except RuntimeError:
+        pass                                                                                                         # a failing program raises: the caller goes on with the CPU
+    assert g.VK_PROGRAM["sha256"] and len(g.VK_PROGRAM["sha256"]) == 64 and all(len(m["sha256"]) == 64 for m in g.VK_MODELS.values())
 
 
 def test_finish_now_cuts_what_was_found_and_ends_the_run():

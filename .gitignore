@@ -19,3 +19,5 @@ learned_weights.json
 seen_moments.jsonl
 yt_limit.json
 autopilot_hold.txt
+gpu/
+gpu_state.json

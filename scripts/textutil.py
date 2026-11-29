@@ -69,7 +69,23 @@ def allowed_languages(cfg):
     v = cfg.get("languages", ["en"])
     if v in ("any", None, [], ""):
         return None
-    return [v] if isinstance(v, str) else [str(x) for x in v]
+    out = [v] if isinstance(v, str) else [str(x) for x in v]
+    if cfg.get("translate_english") and out and "en" not in out:  # "Also look for English videos and translate them": English counts as a wanted language too
+        out.append("en")
+    return out
+
+
+def caption_target(cfg):
+    """The ONE language English videos are translated into (Settings: "Also look for English videos and translate them"), or None when that is off.
+    It is one of the picked languages (never English): the picked one when there is just one, else the one chosen in the dropdown (the first picked when none is)."""
+    if not cfg.get("translate_english"):
+        return None
+    v = cfg.get("languages", ["en"])
+    picked = [v] if isinstance(v, str) else [str(x) for x in (v if isinstance(v, list) else [])]
+    picked = [x for x in picked if x != "en" and x in LANGS]
+    if not picked:
+        return None
+    return cfg.get("caption_language") if cfg.get("caption_language") in picked else picked[0]
 
 
 # chat shock/hype reactions (strong) and mild laughter; "WTF"-type messages are what a real moment looks like in chat

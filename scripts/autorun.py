@@ -246,36 +246,63 @@ def search_trending(skip_channels, skip_ids):
     return out
 
 
-def heat_starts(heat, mins, k, length=10):
-    """Where to look in a long video: the minutes viewers replay most (YouTube's 'most replayed' graph), each slice centred on a peak, at least `length` minutes apart. None when the graph is missing or too thin."""
+def heat_starts(heat, mins, k, length=10, avoid=()):
+    """Where to look in a long video: the minutes viewers replay most (YouTube's 'most replayed' graph), each slice centred on a peak, at least `length` minutes apart
+    (and from the parts in `avoid`, looked at before). None when the graph is missing or has too few free peaks."""
     if not heat or not mins:
         return None
     starts = []
     for h in sorted(heat, key=lambda h: -float(h.get("value") or 0)):
         st = int(max(0, min(mins - length, (float(h["start_time"]) + float(h["end_time"])) / 120 - length / 2)))
-        if all(abs(st - o) >= length for o in starts):
+        if all(abs(st - o) >= length for o in starts + list(avoid)):
             starts.append(st)
         if len(starts) == k:
             return sorted(starts)
     return None
 
 
+SPREAD = (0.12, 0.45, 0.75, 0.3, 0.6, 0.9, 0.2, 0.55, 0.05, 0.38, 0.68, 0.85)  # spots over a long video, in the order they are tried
+
+
+def slice_shape():
+    """(parts, minutes per part) for one long video, by what this PC can do: the bigger speech model needs about 2.5x real time on 16 threads, so a PC with fewer cores
+    looks at one part at a time and shorter parts (Intel and AMD alike: it is the thread count that counts)."""
+    cores = _os.cpu_count() or 4
+    return (3 if common.whisper_size() == "small" else (2 if cores >= 12 else 1)), (10 if cores >= 8 else 6)
+
+
+def pick_slices(heat, mins, k, length, seen, small):
+    """Start minutes of the parts to look at: the most replayed ones (all but one when there are several) plus one spread-out part, never close to a part looked at
+    before (`seen`), so a video that gave nothing can be looked at again in other places. [] when nothing new is left."""
+    fixed = ((0.12, 0.45, 0.75) if small else (0.18, 0.6)) + SPREAD
+    starts = heat_starts(heat, mins, max(1, k - 1), length, seen) or []
+    for f in fixed:
+        if len(starts) >= k:
+            break
+        m = int(max(0, min(mins - length, mins * f)))
+        if all(abs(m - o) >= length for o in starts + list(seen)):
+            starts.append(m)
+    return sorted(starts)
+
+
 def strong_candidates(v):
     """Run moments.py (slices for long videos); return [(score, job, pick_n, cand)] for strong moments only."""
     url = v.get("url") or f"https://www.youtube.com/watch?v={v['id']}"  # Twitch clips carry their own url
     mins = v["duration"] / 60
-    plans = [[]] if mins <= 25 else [["--start", str(int(mins * f)), "--max-minutes", "10"] for f in ((0.12, 0.45, 0.75) if common.whisper_size() == "small" else (0.18, 0.6))]  # three slices spread over the video; two with the bigger speech model, which is slow on a CPU (about 2.5x real time)
-    if len(plans) > 1 and not (CUSTOM and CUSTOM.get("start") is not None):  # the most replayed parts first: far better odds than fixed spots
+    plans = [[]]
+    if mins > 25 and not (CUSTOM and CUSTOM.get("start") is not None):
+        k, length = slice_shape()
         try:
-            fixed = [int(p_[1]) for p_ in plans]
-            hs = heat_starts(common.ytdlp_json(url).get("heatmap"), mins, len(plans) - 1)  # the replay graph gets all slices but one: the last one stays on the spread-out spot farthest from them, so the rest of the video is not ignored
-            far = max(fixed, key=lambda f: min(abs(f - h) for h in hs)) if hs else None
+            heat = common.ytdlp_json(url).get("heatmap")
         except (Exception, SystemExit):  # (common.run ends the program on a failed command)
-            hs = far = None
-        if hs and min(abs(far - h) for h in hs) >= 10:
-            hs = sorted(hs + [far])
-            plans = [["--start", str(m), "--max-minutes", "10"] for m in hs]
-            log(f"  looking at the most replayed parts and one spread-out part (minute {', '.join(map(str, hs))})")
+            heat = None
+        starts = pick_slices(heat, mins, k, length, v.get("_seen") or [], common.whisper_size() == "small")
+        if not starts:
+            log("  every part of this video that is worth a look has been looked at already")
+            return []
+        v["_starts"] = starts
+        plans = [["--start", str(m), "--max-minutes", str(length)] for m in starts]
+        log(f"  looking at minute {', '.join(map(str, starts))} of {int(mins)}" + (" (the most replayed parts" + (" and one spread-out part)" if k > 1 else ")") if heat else " (spread over the video)") + (f"; {len(v.get('_seen') or [])} other part(s) were looked at before" if v.get("_seen") else ""))
     if CUSTOM and CUSTOM.get("start") is not None:  # the user named the part to look at (minutes into the video, and how many minutes)
         plans = [["--start", str(CUSTOM["start"]), "--max-minutes", str(CUSTOM.get("len") or 12)]]
     found = []
@@ -744,10 +771,18 @@ def judge(v, score, job, n, c, creator):
     return None if st is None else _stage2(v, job, st)
 
 
-def reject(st, sf, vid):
-    """Remember a video that gave nothing, for 4 days only (a long stream has other parts, a video can be judged differently next time)."""
+def reject(st, sf, vid, days=4):
+    """Remember a video that gave nothing, for 4 days (1 day when most of a long video has not been looked at yet: the next look goes to other parts)."""
     st["rejected"].append(vid); st.setdefault("rejected_at", {})[vid] = dt.datetime.now().isoformat(timespec="seconds")
+    st.setdefault("rejected_days", {})[vid] = days
     sf.write_text(json.dumps(st, indent=1), encoding="utf-8")
+
+
+def reject_days(st, v):
+    """1 day for a long video of which less than half was looked at (and at most 5 parts so far), else 4."""
+    mins = (v.get("duration") or 0) / 60
+    seen = len(st.get("examined", {}).get(v.get("id"), []))
+    return 1 if mins > 25 and seen < 6 and seen * 10 < mins * 0.5 else 4
 
 
 def note_creator(st, sf, creator, hit):
@@ -758,6 +793,21 @@ def note_creator(st, sf, creator, hit):
     c["seen"] += 1; c["hits"] += 1 if hit else 0
     if c["seen"] > 20:  # old results fade: a streamer that got better (or worse) is noticed within a few videos
         c["seen"] = c["seen"] // 2; c["hits"] = c["hits"] // 2
+    try:
+        sf.write_text(json.dumps(st, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def note_discovered(st, sf, v, creator):
+    """A channel that is NOT on the streamer list (found by the trending search) gave a good moment: remember it, Settings offers it as a one-click suggestion."""
+    ch = str(v.get("channel") or "").strip()
+    if creator or not ch or v.get("custom"):
+        return
+    d = st.setdefault("discovered", {})
+    d[ch] = d.get(ch, 0) + 1
+    if len(d) > 60:
+        d.pop(min(d, key=d.get))
     try:
         sf.write_text(json.dumps(st, indent=1), encoding="utf-8")
     except OSError:
@@ -778,7 +828,7 @@ def expire_rejected(st, days=4):
     now = dt.datetime.now()
     for vid in dict.fromkeys(st["rejected"]):
         t = at.setdefault(vid, now.isoformat(timespec="seconds"))  # an old entry without a date starts its 4 days now
-        if (now - dt.datetime.fromisoformat(t)).days < days:
+        if (now - dt.datetime.fromisoformat(t)) < dt.timedelta(days=st.get("rejected_days", {}).get(vid, days)):
             keep.append(vid)
     st["rejected"] = keep
 
@@ -801,7 +851,10 @@ def slack():
 
 def caption_args(jd):
     """cut.py switch: no Clippy captions when the source video already carries its own."""
-    return ["--captions", "none"] if (jd or {}).get("has_caps") else []
+    if (jd or {}).get("has_caps"):
+        return ["--captions", "none"]
+    cl = textutil.caption_target(CFG)
+    return ["--caption-lang", cl] if cl else []  # Settings > "Also look for English videos and translate them": English captions are translated into the chosen language
 
 
 def try_candidate(v, score, job, n, c, creator, dry, memo=None, review_only=False):
@@ -970,7 +1023,12 @@ def try_videos(vids, st, sf, dry, base_pct, creator=None):
             log(f"  skipping {v['title'][:50]}: on your 'never clip' list"); continue
         progress(base_pct, f"Analysing: {v['channel']} - {v['title'][:50]}")
         log(f"  analysing {v['id']} ({v['duration'] // 60} min, {v['views']} views) {v['title'][:60]}")
+        v["_seen"] = list(st.get("examined", {}).get(v["id"], []))  # the parts of this video looked at in earlier runs (long videos are looked at in other places each time)
         cands = strong_candidates(v)
+        if v.get("_starts") and not v.get("_dl_failed") and not v.get("custom"):
+            st.setdefault("examined", {}).setdefault(v["id"], []).extend(v["_starts"])
+            if len(st["examined"]) > 300:
+                st["examined"].pop(next(iter(st["examined"])))
         if not cands and not v.get("twitch") and yt_blocked():  # download blocked, not a bad video: keep it for later
             log("  YouTube is blocking downloads right now; nothing was judged"); return None
         if not cands and v.get("_dl_failed"):
@@ -978,7 +1036,8 @@ def try_videos(vids, st, sf, dry, base_pct, creator=None):
         if not cands:
             if v.get("custom"):
                 log("  no strong moments in this link"); continue  # a link the user chose is never put on the rejected list
-            log("  no strong moments; rejected for 4 days"); reject(st, sf, v["id"]); misses += 1; note_creator(st, sf, creator, False); continue
+            d_ = reject_days(st, v)
+            log(f"  no strong moments; rejected for {d_} day{'s' if d_ != 1 else ''}" + (" (most of it has not been looked at: it gets another look in other places)" if d_ == 1 else "")); reject(st, sf, v["id"], d_); misses += 1; note_creator(st, sf, creator, False); continue
         judged = []  # judge the best few moments first, then cut the best-ranked one (AI judgement + viral score), not just the first that passes
         weak = []
         # two stages: the cheap text judgement (bit finder, penalties) for every candidate, then the costly frame look only on the best ones, until enough pass
@@ -999,7 +1058,7 @@ def try_videos(vids, st, sf, dry, base_pct, creator=None):
                 weak.append((jd["rank"], v, score, job, n, jd, creator))
         if judged and not v.get("custom"):  # compare across videos: stop at a clearly good moment, else look at up to 3 videos and cut the best of all
             PENDING.append((v, creator, judged))
-            note_creator(st, sf, creator, True)
+            note_creator(st, sf, creator, True); note_discovered(st, sf, v, creator)
             best = max(j[0] for j in judged)
             log(f"  best moment of this video: rank {best:.1f}" + ("" if best >= GOOD_RANK else f" (below {GOOD_RANK:g}: also looking at other videos)"))
             if WANT == 1 and (best >= GOOD_RANK or len(PENDING) >= MAX_COMPARE):  # (with several clips wanted, everything good is collected and the best ones are cut at the end of each source)
@@ -1029,8 +1088,9 @@ def try_videos(vids, st, sf, dry, base_pct, creator=None):
             best = max(weak, key=lambda x: x[0])
             if NEAR is None or best[0] > NEAR[0]:
                 NEAR = best
-        log("  none of the top moments passed the checks; rejected for 4 days")
-        reject(st, sf, v["id"])
+        d_ = reject_days(st, v)
+        log(f"  none of the top moments passed the checks; rejected for {d_} day{'s' if d_ != 1 else ''}")
+        reject(st, sf, v["id"], d_)
         misses += 1
         note_creator(st, sf, creator, False)
     return None
@@ -1076,7 +1136,8 @@ def configure(cfg):
         import ai_check, ai_title
         ai_check.TOPIC_NAME = ai_title.TOPIC_NAME = TP["name"]; ai_check.TOPIC_GTA = TP["gta"]
         _l = textutil.allowed_languages(cfg)
-        ai_title.LANG_NAME = textutil.LANGS.get(_l[0], "") if _l and len(_l) == 1 and _l[0] != "en" else ""
+        _cl = textutil.caption_target(cfg)  # translating English videos: the titles are in that one language too
+        ai_title.LANG_NAME = textutil.LANGS.get(_cl, "") if _cl else (textutil.LANGS.get(_l[0], "") if _l and len(_l) == 1 and _l[0] != "en" else "")
     except Exception:
         pass
     mx = max(10, min(60, int(cfg.get("clip_seconds", 30)))); LIMITS = (min(max(8, int(mx * 0.4)), 14), mx)  # short punchy moments stay short (14 s at most as the minimum); a moment that goes on may use all of clip_seconds

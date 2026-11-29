@@ -18,6 +18,7 @@ def lock_busy():
 
 import textutil  # noqa: E402
 import ai_title  # noqa: E402
+import gpu_speech  # noqa: E402
 import secretstore  # noqa: E402
 from friendly import friendly  # noqa: E402
 from urllib.parse import urlparse  # noqa: E402
@@ -45,11 +46,44 @@ def read_cfg():
     for k_, v_ in (("window_start", "09:00"), ("window_end", "22:30"), ("creator_mode", "rotate"), ("creators", []), ("posts_per_day", 3), ("min_gap_minutes", 120), ("max_per_creator_per_day", 1),
                    ("start_date", dt.date.today().isoformat()), ("use_trending_fallback", True)):  # the basics an old or hand-made settings file may lack
         c.setdefault(k_, v_)
+    try:  # channels that are not on the list but gave a good moment (found by the trending search): offered as one-click suggestions in Settings
+        have = {str(x).lower() for x in c.get("creators", [])}
+        disc = json.loads((R / "autopost_state.json").read_text(encoding="utf-8")).get("discovered", {})
+        c["suggested_creators"] = [n for n, h in sorted(disc.items(), key=lambda kv: -kv[1]) if n.lower() not in have][:6]
+    except Exception:
+        c["suggested_creators"] = []
+    c["_rev"] = cfg_rev()
     return c
 
 
+_GPU = {"hw": None, "thread": None}
+
+
+def gpu_info():
+    """For Settings > Faster speech recognition: the graphics cards found, what is installed, and what an install is doing. Cheap (the card names are looked up once, in the background)."""
+    if _GPU["hw"] is None:
+        _GPU["hw"] = {"gpus": [], "nvidia": False, "pending": True}
+        threading.Thread(target=lambda: _GPU.update(hw=gpu_speech.hardware()), daemon=True).start()
+    try:
+        st = json.loads(gpu_speech.STATE.read_text(encoding="utf-8"))
+    except Exception:
+        st = {}
+    t_ = _GPU.get("thread")
+    return {**_GPU["hw"], "nvidia_ready": gpu_speech.nvidia_ready(), "vulkan": {k: gpu_speech.vk_ready(k) for k in gpu_speech.VK_MODELS}, "vulkan_program": bool(gpu_speech.vk_exe()),
+            "busy": bool(t_ and t_.is_alive()), "state": st, "info": gpu_speech.info()}
+
+
+def cfg_rev():
+    """A short fingerprint of the settings file: the page sends back the one it loaded, and a save from an out-of-date page is refused."""
+    import hashlib
+    try:
+        return hashlib.md5(CFG.read_bytes()).hexdigest()[:12]
+    except OSError:
+        return ""
+
+
 def save_cfg(c):
-    CFG.write_text(json.dumps(c, indent=2), encoding="utf-8")
+    CFG.write_text(json.dumps({k: v for k, v in c.items() if k not in ("_rev", "suggested_creators")}, indent=2), encoding="utf-8")  # (those two only exist for the page)
 
 
 def read_posts():
@@ -693,6 +727,9 @@ def clean(new, old):
     out["creators"] = [str(s)[:60] for s in new["creators"]][:50]
     out["twitch_clips"] = new.get("twitch_clips") if new.get("twitch_clips") in ("first", "only", "off") else "first"
     out["twitch_period"] = new.get("twitch_period") if new.get("twitch_period") in ("week", "month", "all") else "week"
+    out["use_vulkan"] = bool(new.get("use_vulkan", False))  # speech recognition on the graphics card (only used when the Vulkan program and model are installed)
+    out["translate_english"] = bool(new.get("translate_english", False))  # also look for English videos and translate their captions and titles into ONE of the picked languages
+    out["caption_language"] = new.get("caption_language") if new.get("caption_language") in textutil.LANGS and new.get("caption_language") != "en" else ""
     try:
         out["twitch_per_streamer"] = max(3, min(15, int(new.get("twitch_per_streamer", 6) or 6)))
     except (TypeError, ValueError):
@@ -977,6 +1014,9 @@ def review_recut(stem, layout, nocaps=False):
             run(ytdlp_base(url) + ["-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]/b", "--merge-output-format", "mp4", "-o", str(src), url])
         say("posting", f"Re-cutting this clip ({layout})...")
         caps = ["--captions", "none"] if (nocaps or d.get("no_caps") or d.get("recut")) else []
+        tl = textutil.caption_target(read_cfg())  # "Also look for English videos and translate them": a re-cut keeps the translated captions
+        if tl and not caps:
+            caps = ["--caption-lang", tl]
         r = subprocess.run([str(R / ".venv" / "Scripts" / "python.exe"), "scripts/cut.py", str(job), "--pick", str(pick), "--layout", layout, "--hook", d.get("hook", ""),
                             "--start", str(kit_mode[0] if kit_mode else d["start"]), "--end", str(kit_mode[1] if kit_mode else d["end"]), *caps], cwd=R, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800,
                            env={**os.environ, "PYTHONUTF8": "1", "CLIP_DESK_HOME": str(R)}, creationflags=0x08000000)
@@ -1511,7 +1551,7 @@ class H(http.server.BaseHTTPRequestHandler):
             log = log_text()
             return self.send(200, json.dumps({"config": c, "paused": PAUSE.exists(), "checks": checks(),
                                               "today": [p for p in posts if p.get("date") == today and not p.get("deleted")], "log": log,
-                                              "progress": progress(), "signin": signin_state(), "browser": getattr(__import__("upload"), "BROWSER_NAME", None), "live_run": live_run_active(), "whisper": whisper_info(), "fix": {"what": FIX["what"], "state": FIX["state"], "msg": FIX["msg"]}, "jobs_mb": cleanup.jobs_mb(), "all_languages": textutil.LANGS, "perf": perf(), "ai_keys": {p["id"]: secretstore.exists(f"key_{p['id']}") for p in c.get("ai_profiles", [])}, "blocked": blocked_msg(c), "live": live_status(),
+                                              "progress": progress(), "signin": signin_state(), "browser": getattr(__import__("upload"), "BROWSER_NAME", None), "live_run": live_run_active(), "whisper": whisper_info(), "gpu": gpu_info(), "fix": {"what": FIX["what"], "state": FIX["state"], "msg": FIX["msg"]}, "jobs_mb": cleanup.jobs_mb(), "all_languages": textutil.LANGS, "perf": perf(), "ai_keys": {p["id"]: secretstore.exists(f"key_{p['id']}") for p in c.get("ai_profiles", [])}, "blocked": blocked_msg(c), "live": live_status(),
                                               "review": review_items(), "run_stale": run_stale(), "autostart": autostart_state(), "health": health_info(), "run_timing": run_timing(), "run_suspended": run_suspended(),
                                               "update": update_info(), "learn": learn_info(), "boot": BOOT, "restart_needed": restart_wanted(), "html": int((R / "dashboard.html").stat().st_mtime),
                                               "runlog": log_text(8000, 8000),  # the Current run log: the live watcher's log while live watching is on, else the last run's
@@ -1646,6 +1686,24 @@ class H(http.server.BaseHTTPRequestHandler):
             except (ValueError, RuntimeError) as e:
                 return self.send(409, str(e), "text/plain")
             _HEALTH["t"] = 0
+        elif self.path in ("/api/gpu/install", "/api/gpu/remove"):  # Settings > Faster speech recognition: only ever started by a button the user pressed (after a confirmation in the page)
+            try:
+                what = str(json.loads(self.rfile.read(n)).get("what", ""))
+            except ValueError:
+                what = ""
+            if what not in ("nvidia", "vulkan"):
+                return self.send(400, "unknown", "text/plain")
+            t_ = _GPU.get("thread")
+            if t_ and t_.is_alive():
+                return self.send(409, "An install is already running", "text/plain")
+            if self.path.endswith("remove"):
+                if what == "vulkan":
+                    gpu_speech.remove_vulkan()
+                    c_ = read_cfg(); c_["use_vulkan"] = False; save_cfg(c_)
+            else:
+                size_ = "small" if textutil.allowed_languages(read_cfg()) == ["en"] else "medium"
+                fn = gpu_speech.install_nvidia if what == "nvidia" else (lambda: gpu_speech.install_vulkan((size_,)))
+                _GPU["thread"] = threading.Thread(target=fn, daemon=True); _GPU["thread"].start()
         elif self.path == "/api/diagnostics":  # "Copy diagnostics" on the Health card: a scrubbed block of text for a bug report (nothing is sent anywhere)
             if self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost"):
                 return self.send(400, "refused", "text/plain")
@@ -1835,7 +1893,10 @@ class H(http.server.BaseHTTPRequestHandler):
                     review_remove(f.stem)
         elif self.path == "/api/config":
             try:
-                c = clean(json.loads(self.rfile.read(n)), read_cfg())
+                body = json.loads(self.rfile.read(n))
+                if body.get("_rev") and body["_rev"] != cfg_rev():  # this page was loaded before the settings file changed (a run, another tab, a hand edit): saving it would put the old values back
+                    return self.send(409, "The settings changed since this page was loaded (another tab, a run or an edit). Reload the page (F5) and make your change again, so nothing is overwritten.", "text/plain")
+                c = clean(body, read_cfg())
                 if blocked_msg(c) and c.get("autopilot"):
                     c["autopilot"] = False  # saving an empty list with trending off switches the bot off
                 save_cfg(c)

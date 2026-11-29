@@ -58,7 +58,10 @@ def allowed_langs(cfg=None):
         if cfg is None:
             cfg = json.loads((Path(os.environ.get("CLIP_DESK_HOME", Path.cwd())) / "autopost_config.json").read_text(encoding="utf-8-sig"))
         v = cfg.get("languages", ["en"])
-        return None if v in ("any", None, [], "") else ([v] if isinstance(v, str) else [str(x) for x in v])
+        if v in ("any", None, [], ""):
+            return None
+        out = [v] if isinstance(v, str) else [str(x) for x in v]
+        return out + ["en"] if cfg.get("translate_english") and out and "en" not in out else out  # (English videos are wanted too when they are to be translated)
     except Exception:
         return ["en"]
 
@@ -92,6 +95,12 @@ def load_whisper(device, size="small"):
     """A faster-whisper model on "cuda" or "cpu" with the first compute type that device supports. Raises the last error when none works (callers fall back to the CPU)."""
     from faster_whisper import WhisperModel
     last = None
+    if device == "cuda":
+        try:  # NVIDIA's libraries installed from Settings (pip) live in site-packages: make them findable
+            import gpu_speech
+            gpu_speech.add_nvidia_dlls()
+        except Exception:
+            pass
     for ct in whisper_types(device):
         try:
             return WhisperModel(size, device=device, compute_type=ct, **({"cpu_threads": int(os.environ.get("CLIPPY_ASR_THREADS") or 0) or os.cpu_count() or 4} if device == "cpu" else {}))  # all cores (the default uses only 4), or this process' share when several parts run at once

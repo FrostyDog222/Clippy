@@ -135,6 +135,20 @@ def transcribe(wav, d):
     out = d / "transcript.json"
     if out.exists():
         return load_json(out)
+    try:  # Settings > Faster speech recognition > "Use the graphics card" (Vulkan): only when switched on and installed; any problem and the normal engine below takes over
+        import gpu_speech, os, time
+        size_ = gpu_speech.want_vulkan()
+        if size_:
+            t0_ = time.time()
+            words_, lang_ = gpu_speech.vk_transcribe(wav, size_, threads=int(os.environ.get("CLIPPY_ASR_THREADS") or 0) or None)
+            if words_:
+                save_json(d / "lang.json", {"language": lang_ or "en", "p": 1.0 if lang_ else 0.0})
+                save_json(out, words_)
+                print(f"speech recognition on the graphics card (Vulkan): {len(words_)} words in {int(time.time() - t0_)} s")
+                return words_
+            print("the graphics card found no words: using the normal speech recognition")
+    except Exception as e:
+        print(f"graphics-card speech recognition skipped ({str(e)[:100]}): using the normal speech recognition")
     from faster_whisper import WhisperModel
     try:
         import ctranslate2

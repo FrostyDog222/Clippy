@@ -171,6 +171,22 @@ def write_titles_api(transcript, creator, source_title, cfg, scene=None, chat=No
         return None
 
 
+def ask(cfg, prompt, max_tokens=1500, timeout=150):
+    """One plain question to the same AI the titles use (Claude CLI or your API profile). Returns the answer text, or None when no AI is set up / it failed."""
+    w = cfg.get("title_writer")
+    try:
+        if w == "claude":
+            if not shutil.which("claude") or not logged_in():
+                return None
+            return subprocess.run(["claude", "-p", prompt, "--max-turns", "1", "--output-format", "text"], capture_output=True, text=True, timeout=timeout,
+                                  creationflags=NOWIN, encoding="utf-8", errors="replace").stdout
+        if w == "api":
+            return complete_cfg(cfg, prompt, task="title", max_tokens=max_tokens, temperature=0.3, timeout=timeout)
+    except Exception:
+        return None
+    return None
+
+
 def write(cfg, transcript, creator, source_title, scene=None, chat=None, kind=None):
     """Dispatcher used by autorun: title_writer claude (CLI) or api (own key/endpoint). None -> caller uses quote titles."""
     w = cfg.get("title_writer")

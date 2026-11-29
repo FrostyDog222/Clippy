@@ -323,6 +323,7 @@ def main():
     ap.add_argument("--title-secs", type=float, default=0, help="0 = whole clip")
     ap.add_argument("--captions", choices=["word", "bubble", "none"], default="word")
     ap.add_argument("--hook", default="")
+    ap.add_argument("--caption-lang", help="translate the captions into this language code (Settings > Caption language); the audio stays as it is")
     ap.add_argument("--allow-profanity", action="store_true", help="keep swear words in captions (slurs are always masked)")
     ap.add_argument("--cam", default="auto", help="auto (find the webcam) or x:y:w:h fractions")
     ap.add_argument("--start", type=float); ap.add_argument("--end", type=float)
@@ -406,6 +407,18 @@ def main():
     except Exception as ex:
         print(f"captions: language check skipped ({str(ex)[:60]})")
     cap_words = words if caps != 'none' else []
+    if cap_words and a.caption_lang and lang_code == "en" and a.caption_lang != "en":  # an English video: translate its captions into the one language chosen in Settings (videos already in a picked language are left alone)
+        try:
+            import captions_translate, json, textutil
+            cfg_t = json.loads((Path(__file__).resolve().parent.parent / "autopost_config.json").read_text(encoding="utf-8"))
+            tw = captions_translate.translate_words([w for w in words if s0 <= w["s"] < e0 and w["w"]], textutil.LANGS.get(a.caption_lang, a.caption_lang), cfg_t)
+            if tw:
+                cap_words, lang_code = tw, a.caption_lang
+                print(f"captions: translated into {a.caption_lang}")
+            else:
+                print("captions: translation unavailable (no AI set up or no valid answer): keeping the original captions")
+        except Exception as ex:
+            print(f"captions: translation skipped ({str(ex)[:60]})")
     ass.write_text(build_ass(cap_words, s0, e0, "", cap_y, title=title, caps=caps, profanity=a.allow_profanity, lang=lang_code), encoding="utf-8")
     src = None; gx = None
     if layout == 'react':
