@@ -459,7 +459,15 @@ function autoName(p){if(!p.model)return;const n=provName(p.url)+' '+p.model;if(!
 function bestModel(l){const ok=l.filter(m=>!/embed|tts|image|audio|whisper|moderation|dall|imagen|veo|robotics|aqa|transcribe|realtime|live|guard/i.test(m));
 const stable=m=>!/preview|exp|lite|latest|-\d{4}-\d\d-\d\d$/i.test(m);for(const rx of [/flash/i,/mini/i,/haiku/i,/sonnet/i,/gpt|llama|qwen|gemma/i]){const c=ok.filter(m=>rx.test(m)).sort().reverse();const s=c.find(stable)||c[0];if(s)return s}return ok[0]||l[0]||''}
 // a provider from the first letters of its key, so the address can be filled in by itself
-function keyHost(k){return/^AIza/.test(k)?'https://generativelanguage.googleapis.com/v1beta/openai':/^sk-ant-/.test(k)?'https://api.anthropic.com/v1':/^sk-or-/.test(k)?'https://openrouter.ai/api/v1':/^gsk_/.test(k)?'https://api.groq.com/openai/v1':/^sk-/.test(k)?'https://api.openai.com/v1':''}
+// What an API key looks like -> the provider's address (the key alone tells which service it is for; keys without a telltale start, for example Mistral or DeepSeek, still need the address typed)
+const KEYS=[[/^AIza/,'Gemini','https://generativelanguage.googleapis.com/v1beta/openai'],[/^sk-ant-/,'Claude','https://api.anthropic.com/v1'],[/^sk-or-/,'OpenRouter','https://openrouter.ai/api/v1'],[/^gsk_/,'Groq','https://api.groq.com/openai/v1'],
+[/^xai-/,'Grok (xAI)','https://api.x.ai/v1'],[/^pplx-/,'Perplexity','https://api.perplexity.ai'],[/^csk-/,'Cerebras','https://api.cerebras.ai/v1'],[/^nvapi-/,'NVIDIA','https://integrate.api.nvidia.com/v1'],
+[/^hf_/,'Hugging Face','https://router.huggingface.co/v1'],[/^fw_/,'Fireworks','https://api.fireworks.ai/inference/v1'],[/^sk-/,'OpenAI','https://api.openai.com/v1']];
+function keyInfo(k){const m=KEYS.find(x=>x[0].test(k));return m?{name:m[1],url:m[2]}:null}
+function keyHost(k){const i=keyInfo(k);return i?i.url:''}
+// as soon as a key is pasted: fill the API address (and the profile name) from it, unless you typed an address of your own
+function keyAutoFill(){const k=$('title_key').value.trim(),p=prof();if(!p||k.length<12)return;const i=keyInfo(k);if(!i)return;const cur=$('p_url').value.trim();
+if(cur&&!KEYS.some(x=>x[2]===cur))return;if(cur===i.url)return;p.url=i.url;$('p_url').value=i.url;const nm=$('p_name').value.trim();if(!nm||nm==='New model'||KEYS.some(x=>x[1]===nm)){p.name=i.name;$('p_name').value=i.name}chg();$('aitest').textContent='API address filled in from the key ('+i.name+'). Press Check API.'}
 function renderProf(){const ps=draft.ai_profiles=draft.ai_profiles||[];if(!ps.find(p=>p.id===draft.ai_active))draft.ai_active=(ps[0]||{}).id||'';
 const opts='<option value="">Selected profile</option>'+ps.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' ('+esc(p.model||'no model')+')</option>').join('');
 ['ai_check_profile','ai_title_profile'].forEach(k=>{$(k).innerHTML=opts;$(k).value=draft[k]||''});
@@ -603,6 +611,7 @@ NUM.concat(TXT).forEach(k=>$(k).addEventListener('input',e=>{draft[k]=e.target.v
 document.querySelectorAll('#mode button').forEach(b=>b.onclick=()=>{draft.creator_mode=b.dataset.v;renderMode();chg()});
 function discard(){draft=JSON.parse(JSON.stringify(srv));fill();chg()}
 async function save(){const r=await fetch('/api/config',{method:'POST',body:JSON.stringify(draft)});if(r.ok){toast('Settings saved');await load(true)}else toast(await r.text(),1)}
+$('title_key').addEventListener('input',keyAutoFill);$('title_key').addEventListener('paste',()=>setTimeout(keyAutoFill,0));
 // Check API: saves the key you pasted (or uses the saved one), asks the provider which models it offers, picks one, names the model and tests it
 async function checkApi(){const p=prof();if(!p)return;const st=$('aitest'),k=$('title_key').value.trim();
 if(k&&!p.url){const h=keyHost(k);if(h){p.url=h;$('p_url').value=h;chg()}}
