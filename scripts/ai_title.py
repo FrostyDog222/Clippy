@@ -119,11 +119,21 @@ def complete_cfg(cfg, prompt, task=None, **kw):
     raise err or RuntimeError("no AI profile configured")
 
 
+def norm_url(url):
+    """Google's address is easy to get slightly wrong: its OpenAI-style chat endpoint lives under .../v1beta/openai. Typed as just .../v1beta (as in Google's own docs) the model list still loads
+    but every chat call answers 'model not found'. That address is corrected here; every other address is returned as it was."""
+    u = (url or "").strip().rstrip("/")
+    if re.match(r"^https://generativelanguage\.googleapis\.com(/v1beta|/v1)?$", u):
+        return "https://generativelanguage.googleapis.com/v1beta/openai"
+    return u
+
+
 def complete(url, model, key, prompt, images=None, max_tokens=300, temperature=0.8, timeout=120):
     """One chat completion. Anthropic (url contains anthropic.com) or any OpenAI-compatible endpoint (OpenAI, Gemini, OpenRouter, LM Studio, Ollama...).
     images = list of base64 JPEG strings. https required (http only for localhost). Returns the answer text; raises on any problem."""
     if not url or not model or not re.match(r"^(https://|http://(127\.0\.0\.1|localhost)[:/])", url):
         raise ValueError("API address or model missing (https:// required, http:// only for localhost)")
+    url = norm_url(url)
     images = images or []
     if "anthropic.com" in url:
         ep = url if url.endswith("/v1/messages") else url + "/v1/messages"
@@ -147,7 +157,7 @@ def complete(url, model, key, prompt, images=None, max_tokens=300, temperature=0
 
 def list_models(url, key):
     """Model ids the provider offers for this key (GET <url>/models). Raises on any problem."""
-    url = (url or "").strip().rstrip("/")
+    url = norm_url(url)
     if not re.match(r"^(https://|http://(127\.0\.0\.1|localhost)[:/])", url):
         raise ValueError("API address must start with https:// (http:// only for localhost)")
     if "anthropic.com" in url:

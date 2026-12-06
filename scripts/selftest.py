@@ -1920,6 +1920,12 @@ def test_a_long_video_is_looked_at_in_other_places_each_time():
     assert st["rejected"] == ["b"]                                                                                          # the 1-day one is free again, the 4-day one is not
 
 
+def test_googles_address_is_corrected_so_the_chat_calls_find_the_model():
+    g = "https://generativelanguage.googleapis.com/v1beta/openai"
+    assert all(ai_title.norm_url(u) == g for u in (g, g + "/", "https://generativelanguage.googleapis.com/v1beta", "https://generativelanguage.googleapis.com/v1beta/", "https://generativelanguage.googleapis.com"))
+    assert ai_title.norm_url("https://api.openai.com/v1/") == "https://api.openai.com/v1" and ai_title.norm_url("http://127.0.0.1:1234/v1") == "http://127.0.0.1:1234/v1"   # others are left alone
+
+
 def test_a_webcam_with_three_people_shows_all_of_them_in_the_panel():
     import cut, facecam
     faces = [[0.668, 0.771, 0.026, 0.055], [0.809, 0.735, 0.021, 0.047], [0.903, 0.734, 0.027, 0.064]]   # three friends on one couch (fractions of a 1920x1080 frame)

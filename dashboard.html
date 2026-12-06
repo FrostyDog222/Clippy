@@ -297,7 +297,7 @@ details summary{cursor:pointer;color:var(--mut);font-size:14px}pre{white-space:p
     <div id="profbox">
       <div class="r2"><label class="f"><span>Profile name</span><input type="text" id="p_name" placeholder="Gemini"></label>
       <label class="f"><span>API address</span><input type="text" id="p_url" placeholder="https://generativelanguage.googleapis.com/v1beta/openai"><select id="p_prov" onchange="pickProv(this.value)" style="margin-top:6px;width:100%;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit"><option value="">...or pick your provider (fills in the address)</option></select></label></div>
-      <label class="f"><span>Model <b id="mcount" style="color:var(--mut);font-weight:400"></b></span><div style="display:flex;gap:8px"><input type="text" id="p_model" list="modellist" placeholder="type, or press Load models and pick"><datalist id="modellist"></datalist><button class="btn" type="button" onclick="loadModels()">Load models</button></div></label>
+      <label class="f"><span>Model <b id="mcount" style="color:var(--mut);font-weight:400"></b></span><div style="display:flex;gap:8px"><input type="text" id="p_model" list="modellist" placeholder="type, or press Load models and pick"><datalist id="modellist"></datalist><button class="btn" type="button" onclick="loadModels()">Load models</button></div><select id="p_modelsel" onchange="pickModel(this.value)" style="display:none;margin-top:6px;width:100%;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit"></select></label>
       <label class="f"><span>API key <b id="keystat" style="color:var(--mut);font-weight:400"></b><b id="keylight" class="kl w">Not checked</b></span><div style="display:flex;gap:8px"><input type="password" id="title_key" placeholder="paste key, then press Check API" autocomplete="off"><button class="btn" type="button" onclick="checkApi()">Check API</button></div>
       <small>Warning: the clip transcript, the source video title and 3 frames of each clip (frame check) are sent to the provider you choose. The key is stored only on this PC (api_tokens folder) and never shown again. Leave it empty for a local model that needs no key. Use https:// (http:// only for localhost).</small></label>
       <div class="btns"><button class="btn pri" type="button" id="saveprof" onclick="saveProf()">Save model</button><button class="btn" type="button" onclick="testAI()">Test this model</button><button class="btn" type="button" id="cancelprof" style="display:none" onclick="cancelProf()">Cancel</button></div><div id="aitest" class="hint"></div>
@@ -456,8 +456,15 @@ const AUTONAME={};
 function provName(u){const h=((u||'').match(/^https?:\/\/([^\/:]+)/)||[])[1]||'';if(/localhost|127\.0\.0\.1/.test(h))return'Local';if(/googleapis/.test(h))return'Gemini';if(/anthropic/.test(h))return'Claude';const d=h.split('.').slice(-2,-1)[0]||h;return{openai:'OpenAI',openrouter:'OpenRouter',groq:'Groq'}[d]||(d?d[0].toUpperCase()+d.slice(1):'')}
 // a profile still called "New model" (or the name Clippy gave it before) is named after its provider and model
 function autoName(p){if(!p.model)return;const n=provName(p.url)+' '+p.model;if(!p.name||p.name==='New model'||p.name===AUTONAME[p.id]){p.name=n.trim();AUTONAME[p.id]=p.name}}
-function bestModel(l){const ok=l.filter(m=>!/embed|tts|image|audio|whisper|moderation|dall|imagen|veo|robotics|aqa|transcribe|realtime|live|guard/i.test(m));
-const stable=m=>!/preview|exp|lite|latest|-\d{4}-\d\d-\d\d$/i.test(m);for(const rx of [/flash/i,/mini/i,/haiku/i,/sonnet/i,/gpt|llama|qwen|gemma/i]){const c=ok.filter(m=>rx.test(m)).sort().reverse();const s=c.find(stable)||c[0];if(s)return s}return ok[0]||l[0]||''}
+// the models found, as a real list that always opens (the box's own suggestion list only shows names that match what is already typed in it)
+function fillModelSel(l){const s=$('p_modelsel');if(!s)return;s.innerHTML='<option value="">Pick one of the '+l.length+' models...</option>'+l.map(m=>'<option value="'+esc(m)+'">'+esc(m)+'</option>').join('');s.style.display=''}
+function pickModel(m){const p=prof();if(!m||!p)return;p.model=m;$('p_model').value=m;autoName(p);$('p_name').value=p.name;$('p_modelsel').value='';chg();$('aitest').textContent='Model picked. Press Test this model.'}
+function bestModel(l){return rankModels(l)[0]||''}
+function rankModels(l){const ok=l.filter(m=>!/embed|tts|image|audio|whisper|moderation|dall|imagen|veo|robotics|aqa|transcribe|realtime|live|guard|omni|computer|research|native|nano|banana|lyria|music|video|search|vision-only/i.test(m));
+const stable=m=>!/preview|exp|lite|latest|-\d{4}-\d\d-\d\d$/i.test(m);
+const ver=m=>parseFloat((m.match(/\d+(?:\.\d+)?/)||['0'])[0]);  // the newest version first (2.5 before 1.5, 5 before 4), not the last name in the alphabet
+const out=[];for(const rx of [/flash/i,/mini/i,/haiku/i,/sonnet/i,/gpt|llama|qwen|gemma/i]){const c=ok.filter(m=>rx.test(m)&&!out.includes(m)).sort((a,b)=>ver(b)-ver(a)||(a<b?1:-1));out.push(...c.filter(stable),...c.filter(m=>!stable(m)))}
+for(const m of [...ok,...l])if(!out.includes(m))out.push(m);return out}  // best first: the order in which models are tried when one is rate-limited
 // a provider from the first letters of its key, so the address can be filled in by itself
 // What an API key looks like -> the provider's address (the key alone tells which service it is for; keys without a telltale start, for example Mistral or DeepSeek, still need the address typed)
 const KEYS=[[/^AIza/,'Gemini','https://generativelanguage.googleapis.com/v1beta/openai'],[/^AQ\./,'Gemini','https://generativelanguage.googleapis.com/v1beta/openai'],[/^sk-ant-/,'Claude','https://api.anthropic.com/v1'],[/^sk-or-/,'OpenRouter','https://openrouter.ai/api/v1'],[/^gsk_/,'Groq','https://api.groq.com/openai/v1'],
@@ -477,7 +484,7 @@ if(cur&&!KEYS.some(x=>x[2]===cur)&&!PROVS.some(x=>x[1]===cur))return;if(cur===i.
 function renderProf(){const ps=draft.ai_profiles=draft.ai_profiles||[];if(!ps.find(p=>p.id===draft.ai_active))draft.ai_active=(ps[0]||{}).id||'';
 const opts='<option value="">Selected profile</option>'+ps.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' ('+esc(p.model||'no model')+')</option>').join('');
 ['ai_check_profile','ai_title_profile'].forEach(k=>{$(k).innerHTML=opts;$(k).value=draft[k]||''});
-const p=prof();editId=p?p.id:'';$('profbox').style.display=p?'block':'none';$('cancelprof').style.display=p&&p===newProf?'':'none';$('saveprof').textContent=p&&p===newProf?'Add to list':'Save model';if(p){$('p_name').value=p.name;$('p_url').value=p.url;$('p_model').value=p.model}$('aitest').textContent='';keyst()}
+const p=prof();editId=p?p.id:'';$('profbox').style.display=p?'block':'none';$('cancelprof').style.display=p&&p===newProf?'':'none';$('saveprof').textContent=p&&p===newProf?'Add to list':'Save model';if(p){$('p_name').value=p.name;$('p_url').value=p.url;$('p_model').value=p.model}if(window.__lastEdit!==editId){$('aitest').textContent='';window.__lastEdit=editId}keyst()}  // (the result of a check stays until you pick another model: the page's regular refresh used to wipe it a second later)
 function addProf(){if(newProf){editId=newProf.id;return renderProf()}newProf={id:'p'+Date.now().toString(36),name:'New model',url:'',model:''};editId=newProf.id;renderProf()}
 // Save model: a new model joins the list here (not before), then everything is saved like the Save changes button
 async function saveProf(){const p=prof();if(!p)return;if(!p.url||!p.model){toast('Press Check API first: it finds the models of your key',1);return}
@@ -489,7 +496,7 @@ async function delProf(id){const p=(draft.ai_profiles||[]).find(x=>x.id===id)||p
 ['name','url','model'].forEach(k=>$('p_'+k).addEventListener('input',e=>{const p=prof();if(p){p[k]=e.target.value;chg();listRows()}}));
 // auto: also pick a model by itself when none is set or the set one is not in the provider's list
 async function loadModels(auto){const p=prof();if(!p||!p.url)return;$('mcount').textContent='(loading...)';const r=await fetch('/api/models',{method:'POST',body:JSON.stringify({id:p.id,url:p.url})});
-const j=await r.json().catch(()=>({}));if(j.models){$('modellist').innerHTML=j.models.map(m=>'<option value="'+esc(m)+'">').join('');$('mcount').textContent='('+j.models.length+' found: click the box to pick)';
+const j=await r.json().catch(()=>({}));if(j.models){$('modellist').innerHTML=j.models.map(m=>'<option value="'+esc(m)+'">').join('');fillModelSel(j.models);$('mcount').textContent='('+j.models.length+' found: pick one from the list below the box)';
 if(auto===true&&j.models.length&&!j.models.includes(p.model)){const was=p.model;p.model=bestModel(j.models);$('p_model').value=p.model;$('mcount').textContent='('+j.models.length+' found, picked '+p.model+(was?' because "'+was+'" is not offered':'')+')';chg();renderProf()}if(auto===true){autoName(p);$('p_name').value=p.name;listRows();chg()}}else{$('mcount').textContent='(could not load: '+(j.error||'save the key first, check the address')+')'}return j}
 async function testAI(){const p=prof();if(!p)return;$('aitest').textContent='Testing...';const j=await runTest(p);
 $('aitest').textContent=j.ok?'Works: answered "'+j.text+'" in '+j.ms+' ms':'Failed: '+(j.error||'no answer')}
@@ -617,7 +624,9 @@ NUM.concat(TXT).forEach(k=>$(k).addEventListener('input',e=>{draft[k]=e.target.v
 document.querySelectorAll('#mode button').forEach(b=>b.onclick=()=>{draft.creator_mode=b.dataset.v;renderMode();chg()});
 function discard(){draft=JSON.parse(JSON.stringify(srv));fill();chg()}
 async function save(){const r=await fetch('/api/config',{method:'POST',body:JSON.stringify(draft)});if(r.ok){toast('Settings saved');await load(true)}else toast(await r.text(),1)}
-$('title_key').addEventListener('input',keyAutoFill);$('title_key').addEventListener('paste',()=>setTimeout(keyAutoFill,0));
+$('title_key').addEventListener('input',keyAutoFill);
+// pasting a whole key does everything by itself: the address is filled in, the models are loaded, the best one that answers is picked and tested (no button needed)
+$('title_key').addEventListener('paste',()=>{clearTimeout(window.__chkT);window.__chkT=setTimeout(()=>{keyAutoFill();const p=prof();if(p&&p.url&&$('title_key').value.trim().length>=20)checkApi()},500)});
 // Check API: saves the key you pasted (or uses the saved one), asks the provider which models it offers, picks one, names the model and tests it
 async function checkApi(){const p=prof();if(!p)return;const st=$('aitest'),k=$('title_key').value.trim();
 if(k&&!p.url){const h=keyHost(k);if(h){p.url=h;$('p_url').value=h;chg()}}
@@ -626,7 +635,10 @@ if(k){st.textContent='Saving the key...';const r=await fetch('/api/aikey',{metho
 if(!srvKeys[p.id]&&!aiLocal(p)){st.textContent='Paste your API key first (a local model on this PC needs none).';return}
 st.textContent='Asking the provider which models this key can use...';const j=await loadModels(true);
 if(!j||!j.models){st.textContent='Could not load the models: '+((j&&j.error)||'check the address and the key');return}
-st.textContent='Testing '+p.model+'...';const t=await runTest(p);
+st.textContent='Testing '+p.model+'...';let t=await runTest(p);
+if(!t.ok&&!/401|unauthenticated|api key not valid|invalid api key|incorrect api key|api_key_invalid|invalid_api_key/i.test(t.error||'')){  // anything but a rejected key (this model is used up, busy, not offered for this key...): the next best models are tried before giving up
+const tried=[p.model];for(const m of rankModels(j.models)){if(tried.length>=5)break;if(tried.includes(m))continue;tried.push(m);st.textContent=tried[0]+' did not answer ('+String(t.error||'').slice(0,60)+'). Trying '+m+'...';p.model=m;$('p_model').value=m;const t2=await runTest(p);if(t2.ok){t=t2;autoName(p);$('p_name').value=p.name;chg();break}}
+if(!t.ok){p.model=tried[0];$('p_model').value=tried[0]}}
 st.textContent=t.ok?'API works: '+p.model+' answered in '+t.ms+' ms. '+(p===newProf?'Press Add to list to keep it.':'Press Save model.'):'Failed: '+(t.error||'no answer')}
 async function post(u){const b=document.activeElement,txt=b&&b.tagName==='BUTTON'&&!b.children.length?b.textContent:null;  // the button you pressed shows that something is happening
 if(txt!==null){b.disabled=true;b.textContent='Working...'}
