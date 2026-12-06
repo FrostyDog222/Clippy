@@ -989,7 +989,21 @@ def clip_words(d, stem=None):
 LAYOUTS = ("blur", "facecam", "fill")
 
 
-def review_recut(stem, layout, nocaps=False):
+def review_frame(stem):
+    """A still from the clip's own source footage (kept with the clip as .raw), for marking the webcam by hand. Returns JPEG bytes, or None."""
+    raw = REVIEW / (stem + ".raw")
+    if not raw.exists():
+        return None
+    out = REVIEW / (stem + ".frame.jpg")
+    if not out.exists():
+        try:
+            subprocess.run([common.tool("ffmpeg"), "-y", "-v", "error", "-ss", "3", "-i", str(raw), "-frames:v", "1", "-vf", "scale=960:-2", "-q:v", "3", str(out)], creationflags=NOWIN, timeout=60)
+        except Exception:
+            return None
+    return out.read_bytes() if out.exists() else None
+
+
+def review_recut(stem, layout, nocaps=False, cam=None):
     """Cut this clip again from its source with another crop (blurred background / webcam on top / fill the screen): same moment, same texts, same rating. The source video
     is downloaded again when it was cleaned up. Runs in the background (REVIEW_STATUS shows it); the clip stays as it was when anything fails."""
     def say(state, msg):
@@ -1018,7 +1032,7 @@ def review_recut(stem, layout, nocaps=False):
         if tl and not caps:
             caps = ["--caption-lang", tl]
         r = subprocess.run([str(R / ".venv" / "Scripts" / "python.exe"), "scripts/cut.py", str(job), "--pick", str(pick), "--layout", layout, "--hook", d.get("hook", ""),
-                            "--start", str(kit_mode[0] if kit_mode else d["start"]), "--end", str(kit_mode[1] if kit_mode else d["end"]), *caps], cwd=R, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800,
+                            "--start", str(kit_mode[0] if kit_mode else d["start"]), "--end", str(kit_mode[1] if kit_mode else d["end"]), *caps, *(["--cam", cam] if cam else [])], cwd=R, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800,
                            env={**os.environ, "PYTHONUTF8": "1", "CLIP_DESK_HOME": str(R)}, creationflags=0x08000000)
         new = job / "edits" / f"clip_{pick}.mp4"
         if r.returncode != 0 or not new.exists():
@@ -1541,6 +1555,12 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Disposition", f'attachment; filename="clippy-backup-{dt.date.today().isoformat()}.json"')
             self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
+        mf = re.match(r"^/api/review/frame/(\d+__clip_[A-Za-z0-9_-]+)\.jpg$", self.path.split("?")[0])
+        if mf and self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost"):  # a still of the clip's source, to mark the webcam by hand
+            jb = review_frame(mf.group(1))
+            if not jb:
+                return self.send(404, "no source footage kept for this clip", "text/plain")
+            self.send_response(200); self.send_header("Content-Type", "image/jpeg"); self.send_header("Content-Length", str(len(jb))); self.end_headers(); self.wfile.write(jb); return
         m = re.match(r"^/review/(\d+__clip_[A-Za-z0-9_-]+)\.(mp4|orig)$", self.path.split("?")[0])
         if m and self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost"):
             return self.serve_review(m.group(1), m.group(2) == "orig")
@@ -1792,8 +1812,16 @@ class H(http.server.BaseHTTPRequestHandler):
                     return self.send(409, "This live clip cannot be cut again: its raw footage was not kept (only clips made from now on keep it).", "text/plain")
             except Exception:
                 pass
+            cam = None
+            if body.get("cam"):  # the webcam marked by hand on the page: x:y:w:h as fractions of the frame
+                try:
+                    cv_ = [float(t) for t in str(body["cam"]).split(":")]
+                    assert len(cv_) == 4 and 0 <= cv_[0] < 1 and 0 <= cv_[1] < 1 and 0.03 <= cv_[2] <= 1 and 0.03 <= cv_[3] <= 1 and cv_[0] + cv_[2] <= 1.001 and cv_[1] + cv_[3] <= 1.001
+                    cam = ":".join(f"{t:.4f}" for t in cv_)
+                except Exception:
+                    return self.send(400, "bad webcam area", "text/plain")
             REVIEW_STATUS[stem] = {"state": "posting", "msg": "Re-cutting this clip..."}
-            threading.Thread(target=review_recut, args=(stem, layout, nocaps), daemon=True).start()
+            threading.Thread(target=review_recut, args=(stem, layout, nocaps, cam), daemon=True).start()
         elif self.path == "/api/review/rejoke":
             try:
                 stem = json.loads(self.rfile.read(n))["id"]; assert STEM.match(stem) and (REVIEW / (stem + ".mp4")).exists()
