@@ -296,7 +296,7 @@ details summary{cursor:pointer;color:var(--mut);font-size:14px}pre{white-space:p
     <small style="color:var(--mut);font-size:12px">Use a fast cheap model for the frame check (many calls, only yes/no) and a stronger one for the titles (few calls). If a profile fails, the others are tried.</small></details>
     <div id="profbox">
       <div class="r2"><label class="f"><span>Profile name</span><input type="text" id="p_name" placeholder="Gemini"></label>
-      <label class="f"><span>API address</span><input type="text" id="p_url" placeholder="https://generativelanguage.googleapis.com/v1beta/openai"></label></div>
+      <label class="f"><span>API address</span><input type="text" id="p_url" placeholder="https://generativelanguage.googleapis.com/v1beta/openai"><select id="p_prov" onchange="pickProv(this.value)" style="margin-top:6px;width:100%;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit"><option value="">...or pick your provider (fills in the address)</option></select></label></div>
       <label class="f"><span>Model <b id="mcount" style="color:var(--mut);font-weight:400"></b></span><div style="display:flex;gap:8px"><input type="text" id="p_model" list="modellist" placeholder="type, or press Load models and pick"><datalist id="modellist"></datalist><button class="btn" type="button" onclick="loadModels()">Load models</button></div></label>
       <label class="f"><span>API key <b id="keystat" style="color:var(--mut);font-weight:400"></b><b id="keylight" class="kl w">Not checked</b></span><div style="display:flex;gap:8px"><input type="password" id="title_key" placeholder="paste key, then press Check API" autocomplete="off"><button class="btn" type="button" onclick="checkApi()">Check API</button></div>
       <small>Warning: the clip transcript, the source video title and 3 frames of each clip (frame check) are sent to the provider you choose. The key is stored only on this PC (api_tokens folder) and never shown again. Leave it empty for a local model that needs no key. Use https:// (http:// only for localhost).</small></label>
@@ -460,14 +460,20 @@ function bestModel(l){const ok=l.filter(m=>!/embed|tts|image|audio|whisper|moder
 const stable=m=>!/preview|exp|lite|latest|-\d{4}-\d\d-\d\d$/i.test(m);for(const rx of [/flash/i,/mini/i,/haiku/i,/sonnet/i,/gpt|llama|qwen|gemma/i]){const c=ok.filter(m=>rx.test(m)).sort().reverse();const s=c.find(stable)||c[0];if(s)return s}return ok[0]||l[0]||''}
 // a provider from the first letters of its key, so the address can be filled in by itself
 // What an API key looks like -> the provider's address (the key alone tells which service it is for; keys without a telltale start, for example Mistral or DeepSeek, still need the address typed)
-const KEYS=[[/^AIza/,'Gemini','https://generativelanguage.googleapis.com/v1beta/openai'],[/^sk-ant-/,'Claude','https://api.anthropic.com/v1'],[/^sk-or-/,'OpenRouter','https://openrouter.ai/api/v1'],[/^gsk_/,'Groq','https://api.groq.com/openai/v1'],
+const KEYS=[[/^AIza/,'Gemini','https://generativelanguage.googleapis.com/v1beta/openai'],[/^AQ\./,'Gemini','https://generativelanguage.googleapis.com/v1beta/openai'],[/^sk-ant-/,'Claude','https://api.anthropic.com/v1'],[/^sk-or-/,'OpenRouter','https://openrouter.ai/api/v1'],[/^gsk_/,'Groq','https://api.groq.com/openai/v1'],
 [/^xai-/,'Grok (xAI)','https://api.x.ai/v1'],[/^pplx-/,'Perplexity','https://api.perplexity.ai'],[/^csk-/,'Cerebras','https://api.cerebras.ai/v1'],[/^nvapi-/,'NVIDIA','https://integrate.api.nvidia.com/v1'],
 [/^hf_/,'Hugging Face','https://router.huggingface.co/v1'],[/^fw_/,'Fireworks','https://api.fireworks.ai/inference/v1'],[/^sk-/,'OpenAI','https://api.openai.com/v1']];
 function keyInfo(k){const m=KEYS.find(x=>x[0].test(k));return m?{name:m[1],url:m[2]}:null}
 function keyHost(k){const i=keyInfo(k);return i?i.url:''}
+// providers with an OpenAI-style address whose keys have no telltale start (or a local model): picked from a list, the address is filled in
+const PROVS=[['OpenAI','https://api.openai.com/v1'],['Gemini','https://generativelanguage.googleapis.com/v1beta/openai'],['Claude','https://api.anthropic.com/v1'],['OpenRouter','https://openrouter.ai/api/v1'],['Groq','https://api.groq.com/openai/v1'],
+['Mistral','https://api.mistral.ai/v1'],['DeepSeek','https://api.deepseek.com/v1'],['Grok (xAI)','https://api.x.ai/v1'],['Together','https://api.together.xyz/v1'],['Perplexity','https://api.perplexity.ai'],['Cerebras','https://api.cerebras.ai/v1'],
+['NVIDIA','https://integrate.api.nvidia.com/v1'],['Fireworks','https://api.fireworks.ai/inference/v1'],['Local: LM Studio','http://127.0.0.1:1234/v1'],['Local: Ollama','http://127.0.0.1:11434/v1']];
+(()=>{const s=document.getElementById('p_prov');if(s)PROVS.forEach(([n,u])=>{const o=document.createElement('option');o.value=u;o.textContent=n;s.appendChild(o)})})();
+function pickProv(u){const p=prof();if(!u||!p)return;const e=PROVS.find(x=>x[1]===u);p.url=u;$('p_url').value=u;const nm=$('p_name').value.trim();if(e&&(!nm||nm==='New model'||KEYS.some(x=>x[1]===nm)||PROVS.some(x=>x[0]===nm))){p.name=e[0];$('p_name').value=e[0]}$('p_prov').value='';chg();$('aitest').textContent='API address filled in ('+(e?e[0]:'')+'). Paste your key and press Check API.'}
 // as soon as a key is pasted: fill the API address (and the profile name) from it, unless you typed an address of your own
 function keyAutoFill(){const k=$('title_key').value.trim(),p=prof();if(!p||k.length<12)return;const i=keyInfo(k);if(!i)return;const cur=$('p_url').value.trim();
-if(cur&&!KEYS.some(x=>x[2]===cur))return;if(cur===i.url)return;p.url=i.url;$('p_url').value=i.url;const nm=$('p_name').value.trim();if(!nm||nm==='New model'||KEYS.some(x=>x[1]===nm)){p.name=i.name;$('p_name').value=i.name}chg();$('aitest').textContent='API address filled in from the key ('+i.name+'). Press Check API.'}
+if(cur&&!KEYS.some(x=>x[2]===cur)&&!PROVS.some(x=>x[1]===cur))return;if(cur===i.url)return;p.url=i.url;$('p_url').value=i.url;const nm=$('p_name').value.trim();if(!nm||nm==='New model'||KEYS.some(x=>x[1]===nm)||PROVS.some(x=>x[0]===nm)){p.name=i.name;$('p_name').value=i.name}chg();$('aitest').textContent='API address filled in from the key ('+i.name+'). Press Check API.'}
 function renderProf(){const ps=draft.ai_profiles=draft.ai_profiles||[];if(!ps.find(p=>p.id===draft.ai_active))draft.ai_active=(ps[0]||{}).id||'';
 const opts='<option value="">Selected profile</option>'+ps.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' ('+esc(p.model||'no model')+')</option>').join('');
 ['ai_check_profile','ai_title_profile'].forEach(k=>{$(k).innerHTML=opts;$(k).value=draft[k]||''});
@@ -615,7 +621,7 @@ $('title_key').addEventListener('input',keyAutoFill);$('title_key').addEventList
 // Check API: saves the key you pasted (or uses the saved one), asks the provider which models it offers, picks one, names the model and tests it
 async function checkApi(){const p=prof();if(!p)return;const st=$('aitest'),k=$('title_key').value.trim();
 if(k&&!p.url){const h=keyHost(k);if(h){p.url=h;$('p_url').value=h;chg()}}
-if(!p.url){st.textContent='Fill in the API address first (or paste a key from OpenAI, Gemini, Claude, OpenRouter or Groq).';return}
+if(!p.url){st.textContent=k?'Clippy cannot tell the provider from this key (some keys, for example Mistral or DeepSeek, look the same as any other). Pick your provider in the list under "API address", or type the address.':'Paste your key first: the API address is filled in from it. Or pick your provider in the list under "API address".';return}
 if(k){st.textContent='Saving the key...';const r=await fetch('/api/aikey',{method:'POST',body:JSON.stringify({id:p.id,key:k})});$('title_key').value='';if(!r.ok){st.textContent='Could not save the key';return}srvKeys[p.id]=true;keyst()}
 if(!srvKeys[p.id]&&!aiLocal(p)){st.textContent='Paste your API key first (a local model on this PC needs none).';return}
 st.textContent='Asking the provider which models this key can use...';const j=await loadModels(true);
