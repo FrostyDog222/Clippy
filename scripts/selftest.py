@@ -198,6 +198,20 @@ def test_meh_is_neutral():
     assert a > 0 and b > 0 and abs(a - b) < 0.5, (a, b)  # many meh clips do not flip or wipe out what the standouts say
 
 
+def test_caption_styles_and_forced_language():
+    import cut
+    words = [{"w": w, "s": i * 0.4, "e": i * 0.4 + 0.4} for i, w in enumerate(["that", "was", "insane", "extraordinarily"])]
+    out = {k: cut.build_ass(words, 0.0, 2.0, "", 960, style=k) for k in cut.STYLES}
+    assert len({v for v in out.values()}) == len(cut.STYLES)                                          # every style really looks different
+    assert out["classic"] == cut.build_ass(words, 0.0, 2.0, "", 960)                                  # the default is the look clips always had
+    assert ",Bubble," in out["bubble"] and "THAT" not in out["clean"] and "\\c&H" not in out["clean"].split("[Events]")[1]
+    assert out["one"].split("[Events]")[1].count("Dialogue") == 4 and "\\fs113" in out["one"]            # one word at a time; a long one is shrunk to fit
+    assert cut.caption_goal({"caption_force": "ro"}, None, "es", "es") == "ro"                          # forced: any language is translated
+    assert cut.caption_goal({"caption_force": "ro"}, "es", "ro", "ro") is None                          # already in it: nothing to do
+    assert cut.caption_goal({"caption_force": "en"}, None, None, "en") is None
+    assert cut.caption_goal({}, "ro", "en", "en") == "ro" and cut.caption_goal({}, "ro", "es", "es") is None and cut.caption_goal({}, None, "en", "en") is None
+
+
 def test_prepare_only_schedule():
     import json, sys, tempfile, time
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))

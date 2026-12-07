@@ -85,7 +85,7 @@ input:not([type]),input[type=password],input[type=search],input[type=url],input[
 input:focus,select:focus,textarea:focus{outline:none;border-color:#9a78ff;box-shadow:0 0 0 3px rgba(124,77,255,.25)}
 input[type=checkbox]{accent-color:#8d54ff;width:16px;height:16px;vertical-align:-3px}
 .r2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.unit{position:relative}.unit input{padding-right:48px}.unit em{position:absolute;right:13px;top:50%;transform:translateY(-50%);color:var(--mut);font-style:normal;font-size:12px}
+.capgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.capo{display:flex;flex-direction:column;gap:5px;padding:5px;border:2px solid var(--line);border-radius:10px;background:none;color:var(--fg);font:inherit;font-size:12px;cursor:pointer}.capo img{width:100%;aspect-ratio:27/10;border-radius:6px;display:block}.capo.sel{border-color:#a78bfa;background:rgba(139,92,246,.18);font-weight:700}.unit{position:relative}.unit input{padding-right:48px}.unit em{position:absolute;right:13px;top:50%;transform:translateY(-50%);color:var(--mut);font-style:normal;font-size:12px}
 .sw{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:13px 0}.sw+.sw{border-top:1px solid var(--line)}
 .tg{width:48px;height:27px;border-radius:99px;background:rgba(255,255,255,.14);position:relative;border:0;cursor:pointer;flex:none;transition:.2s}
 .tg::after{content:"";position:absolute;top:3px;left:3px;width:21px;height:21px;border-radius:50%;background:#e9e4ff;transition:.2s;box-shadow:0 2px 6px rgba(0,0,0,.35)}
@@ -259,6 +259,12 @@ details summary{cursor:pointer;color:var(--mut);font-size:14px}pre{white-space:p
     <div class="sw"><div><div>YouTube Shorts</div><small style="color:var(--mut)">Post the clips to your YouTube channel.</small></div><button class="tg" id="pyt" onclick="setPost('post_youtube','pyt')"></button></div>
     <div class="sw"><div><div>TikTok</div><small style="color:var(--mut)">Post the clips to your TikTok account.</small></div><button class="tg" id="ptt" onclick="setPost('post_tiktok','ptt')"></button></div>
   </div>
+    <div class="card" id="capcard"><h2>Captions</h2>
+  <div class="capgrid" id="capstyles" role="radiogroup" aria-label="Caption style"></div>
+  <label class="f" style="margin-top:12px"><span>Caption language</span><select id="caption_force" style="width:100%;background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;font:inherit"></select>
+    <small id="capnote"></small></label>
+  <small style="color:var(--mut);font-size:12px">Applies to new clips. For a clip that is already waiting, press Crop and cut it again.</small>
+  </div>
     <div class="card"><h2>Video</h2>
   <div class="r2">
     <label class="f"><span>Short length (longest clip)</span><div class="unit"><input type="number" id="clip_seconds" min="10" max="60"><em>sec</em></div><small>10 to 60. Shorter clips cut closer to the peak. Moments are picked to fit.</small></label>
@@ -367,7 +373,7 @@ api:'<b>Official APIs. Read before using:</b><br>&bull; <b>YouTube:</b> a new, u
 function upl(){$('apibox').style.display=draft.title_writer==='api'?'block':'none';$('upw').innerHTML=UPW[draft.uploader]||''}
 const MODES={rotate:'Goes through your list in order.',random:'Picks a random streamer that has not posted today.',fixed:'Only your streamers, in the order shown. Trending is used only if the backup switch below is ON.'};
 let srv=null,draft=null;
-const snap=c=>JSON.stringify([!!c.ai_examples,!!c.twitch_priority,!!c.notify,NUM.map(k=>+c[k]),TXT.map(k=>c[k]),c.creator_mode,c.creators,!!c.use_trending_fallback,!!c.trending_any,c.post_youtube!==false,c.post_tiktok!==false,!!c.stop_on_strike,c.auto_update!==false,!!c.ai_check,!!c.use_vulkan,!!c.translate_english,c.caption_language,c.ai_profiles,c.ai_active,c.ai_check_profile,c.ai_title_profile,c.cleanup_sources!==false,c.languages]);
+const snap=c=>JSON.stringify([!!c.ai_examples,!!c.twitch_priority,!!c.notify,NUM.map(k=>+c[k]),TXT.map(k=>c[k]),c.creator_mode,c.creators,!!c.use_trending_fallback,!!c.trending_any,c.post_youtube!==false,c.post_tiktok!==false,!!c.stop_on_strike,c.auto_update!==false,!!c.ai_check,!!c.use_vulkan,!!c.translate_english,c.caption_language,c.caption_style||'classic',c.caption_force||'',c.ai_profiles,c.ai_active,c.ai_check_profile,c.ai_title_profile,c.cleanup_sources!==false,c.languages]);
 const dirty=()=>draft&&srv&&snap(draft)!==snap(srv);
 const SCHED_NOTE='Clippy posts it at that time even when this page is closed (the PC must be on and you signed in to Windows). A missed time is never posted late.';
 function toast(m,err){const t=$('toast');t.textContent=m;t.className='toast show'+(err?' err':'');clearTimeout(toast.t);toast.t=setTimeout(()=>t.className='toast',2600+(m.length>60?5000:0))}
@@ -504,7 +510,7 @@ $('aitest').textContent=j.ok?'Works: answered "'+j.text+'" in '+j.ms+' ms':'Fail
 const LANGSET=window.LANGSET={};
 function renderLangs(){const sel=draft.languages=Array.isArray(draft.languages)?draft.languages:(draft.languages==='any'?[]:[draft.languages||'en']);
 let o='<span class="chip opt '+(sel.length?'':'sel')+'" onclick="pickLang(\'\')">Any language</span>';
-Object.entries(LANGSET).forEach(([c,n])=>o+='<span class="chip opt '+(sel.includes(c)?'sel':'')+'" onclick="pickLang(\''+c+'\')">'+n+'</span>');$('langs').innerHTML=o;langNote();renderTr();try{renderGpu()}catch(e){}}
+Object.entries(LANGSET).forEach(([c,n])=>o+='<span class="chip opt '+(sel.includes(c)?'sel':'')+'" onclick="pickLang(\''+c+'\')">'+n+'</span>');$('langs').innerHTML=o;langNote();renderTr();renderCaps();try{renderGpu()}catch(e){}}
 // Faster speech recognition on a graphics card (optional): NVIDIA libraries (official, pip) and the Vulkan route for AMD / Intel / NVIDIA (unofficial program, pinned file)
 function renderGpu(){const g=window.GPU;if(!g||!$('gpubox'))return;const pill=(c,t)=>'<span class="kl '+c+'">'+t+'</span> ',I=g.info||{},st=g.state||{},L=draft.languages||[],small=L.length===1&&L[0]==='en',size=small?'small':'medium';
 $('gpuhw').textContent=g.pending?'Looking for graphics cards...':(g.gpus&&g.gpus.length?'Graphics: '+g.gpus.join(', '):'No graphics card found');
@@ -517,6 +523,13 @@ const msg=what==='nvidia'?'Install NVIDIA GPU support?\n\nThis downloads NVIDIA\
 :'Download the Vulkan speech program?\n\nThis downloads and later RUNS a program that is not from the Whisper authors: an unofficial community build of whisper.cpp ('+(I.vulkan_source||'')+', '+(I.vulkan_program_mb||18)+' MB). Clippy only accepts that exact file (it is checked against a fixed SHA-256 fingerprint and refused if it differs), then downloads the official Whisper "'+size+'" model ('+((I.vulkan_models_mb||{})[size]||0)+' MB) from Hugging Face.\n\nYou are trusting the author of that build. If you are unsure, do not install it: Clippy works without it, and the Remove button deletes everything again. If the program fails, Clippy falls back to the processor by itself.';
 ask(msg,'I understand, download',0).then(y=>{if(y)fetch('/api/gpu/install',{method:'POST',body:JSON.stringify({what})}).then(r=>r.ok?load(true):r.text().then(t=>toast(t,1)))})}
 function gpuRemove(){ask('Remove the Vulkan speech program and models?\n\nThe speech recognition goes back to the processor.','Remove',1).then(y=>{if(y){draft.use_vulkan=false;fetch('/api/gpu/remove',{method:'POST',body:JSON.stringify({what:'vulkan'})}).then(()=>load(true))}})}
+// Settings > Captions: the look (pictures drawn by the same renderer as the clips) and the language ("" = the language of the clip)
+const CAPS={classic:'Classic',green:'Impact green',one:'One big word',box:'Black box',clean:'Clean subtitles',bubble:'White bubble'};
+function renderCaps(){const box=$('capstyles');if(!box)return;const cur=draft.caption_style||'classic';
+if(!box.children.length)box.innerHTML=Object.entries(CAPS).map(([k,n])=>'<button type="button" class="capo" role="radio" data-k="'+k+'" onclick="draft.caption_style=this.dataset.k;renderCaps();chg()"><img src="/api/capstyle/'+k+'.png" alt="'+n+' caption example"><span>'+n+'</span></button>').join('');
+[...box.children].forEach(b=>{const on=b.dataset.k===cur;b.classList.toggle('sel',on);b.setAttribute('aria-checked',on)});
+const f=draft.caption_force||'';$('caption_force').innerHTML='<option value="">Same as the clip (default)</option>'+Object.entries(LANGSET).map(([c,n])=>'<option value="'+c+'"'+(c===f?' selected':'')+'>Always '+esc(n)+'</option>').join('');
+$('capnote').textContent=f?'Clips spoken in another language get their captions translated into '+(LANGSET[f]||f)+' by the AI that writes your titles. The audio, titles and descriptions stay as they are. With no AI set up the captions stay in the original language.':'Captions are written in the language that is spoken.'}
 // "Also look for English videos and translate them": one target language, chosen from the picked languages (never every language: that would make duplicates)
 function renderTr(){const L=(draft.languages||[]).filter(x=>x!=='en'),on=!!draft.translate_english,box=$('trbox');if(!box)return;
 $('translate_english').checked=on;$('trpick').style.display=on&&L.length>1?'block':'none';const n=$('trnote');
@@ -618,6 +631,7 @@ function chg(){$('save').className='save'+(dirty()?' show':'');warn()}
 $('twitch_priority').addEventListener('change',e=>{draft.twitch_priority=e.target.checked;chg()});
 $('ai_examples').addEventListener('change',e=>{draft.ai_examples=e.target.checked;chg()});
 $('translate_english').addEventListener('change',e=>{draft.translate_english=e.target.checked;renderTr();chg()});
+$('caption_force').addEventListener('change',e=>{draft.caption_force=e.target.value;renderCaps();chg()});
 $('caption_language').addEventListener('change',e=>{draft.caption_language=e.target.value;chg()});
 NUM.concat(TXT).forEach(k=>$(k).addEventListener('input',e=>{draft[k]=e.target.value;pub();upl();chg();if(k==='min_score'||k==='min_score_live')msNote();if(k==='time_format')tpAll()}));
 ['min_score','min_score_live'].forEach(id=>$(id).addEventListener('change',async e=>{let v=Math.max(1,Math.min(10,+e.target.value||(id==='min_score'?7:6)));if(v<5&&!await ask('A minimum score below 5 means Clippy adds moments it rates weak (hard to follow, not funny, little happening).\n\nThis is usually not what you want. Use '+v+' anyway?','Use '+v,0,'Use 5')){v=5}e.target.value=v;draft[id]=v;msNote();chg()}));

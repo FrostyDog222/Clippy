@@ -97,7 +97,22 @@ def _upper(text, lang):
         return text.upper()
 
 
-def build_ass(words, s0, e0, hook, cap_y, title=None, caps='word', profanity=False, lang=None):
+# Settings > Captions. line = Fontname..Shadow of the ASS "Cap" style (colours are &H00BBGGRR), hi = colour of the word being said (None = no highlight), n = words on screen at once.
+YELLOW, GREEN = "&H0000E5FF", "&H0039FF4A"
+STYLES = {
+    "classic": {"label": "Classic", "line": "Arial Black,92,&H00FFFFFF,&H0000E5FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,3", "hi": YELLOW, "n": 3, "upper": True},
+    "green": {"label": "Impact green", "line": "Impact,112,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,1,0,1,8,4", "hi": GREEN, "n": 3, "upper": True},
+    "one": {"label": "One big word", "line": "Impact,160,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,1,0,1,10,4", "hi": YELLOW, "n": 1, "upper": True},
+    "box": {"label": "Black box", "line": "Arial Black,76,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,3,14,0", "hi": YELLOW, "n": 3, "upper": True},
+    "clean": {"label": "Clean subtitles", "line": "Arial,66,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,4,2", "hi": None, "n": 4, "upper": False},
+    "bubble": {"label": "White bubble", "line": None, "hi": None, "n": 3, "upper": False},
+}
+
+
+def build_ass(words, s0, e0, hook, cap_y, title=None, caps='word', profanity=False, lang=None, style='classic'):
+    st_ = STYLES.get(style) or STYLES["classic"]
+    if style == 'bubble' and caps == 'word':
+        caps = 'bubble'
     hdr = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -106,7 +121,7 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Cap,Arial Black,92,&H00FFFFFF,&H0000E5FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,3,5,60,60,0,1
+Style: Cap,{st_['line'] or STYLES['classic']['line']},5,60,60,0,1
 Style: Hook,Arial Black,68,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,18,0,8,70,70,170,1
 Style: TitleBox,Arial Black,66,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,1,0,0,5,40,40,0,1
 Style: TitleOut,Arial Black,96,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,9,2,8,50,50,0,1
@@ -120,7 +135,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     # groups of up to 3 words, break on punctuation or pauses
     groups, cur = [], []
     for w in ws:
-        if cur and (len(cur) == 3 or w["s"] - cur[-1]["e"] > 0.6 or cur[-1]["w"][-1:] in ".?!,"):
+        if cur and (len(cur) == st_["n"] or w["s"] - cur[-1]["e"] > 0.6 or cur[-1]["w"][-1:] in ".?!,"):
             groups.append(cur); cur = []
         cur.append(w)
     if cur:
@@ -135,9 +150,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 continue
             parts = []
             for j, x in enumerate(g):
-                t = _fonts(esc(_upper(x["w"], lang)))
-                parts.append("{\\c&H0000E5FF&}" + t + "{\\c&H00FFFFFF&}" if j == k else t)
+                t = _fonts(esc(_upper(x["w"], lang) if st_["upper"] else x["w"]))
+                parts.append("{\\c" + st_["hi"] + "&}" + t + "{\\c&H00FFFFFF&}" if j == k and st_["hi"] else t)
             pop = "{\\fscx112\\fscy112\\t(0,90,\\fscx100\\fscy100)}" if k == 0 else ""
+            fit = f"{{\\fs{1700 // len(g[0]['w'])}}}" if st_['n'] == 1 and len(g[0]['w']) > 10 else ""  # one huge word cannot wrap: a long one is made smaller
             if _rtl(g):
                 parts.reverse()  # this ffmpeg lays words out left to right: Arabic lines are put in reading order by hand
             if caps == 'bubble':
@@ -146,7 +162,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     txt = txt[:1].upper() + txt[1:]
                     ev.append(f"Dialogue: 0,{ts(a)},{ts(g_end - s0)},Bubble,,0,0,0,,{{\\pos({W // 2},{cap_y})}}{pop}{txt}")
                 continue
-            ev.append(f"Dialogue: 0,{ts(a)},{ts(b)},Cap,,0,0,0,,{{\\pos({W // 2},{cap_y})}}{pop}{' '.join(parts)}")
+            ev.append(f"Dialogue: 0,{ts(a)},{ts(b)},Cap,,0,0,0,,{{\\pos({W // 2},{cap_y})}}{pop}{fit}{' '.join(parts)}")
     if title:  # reaction title: (style, text, y, seconds)
         st, text, ty, secs = title
         end = (e0 - s0) if secs <= 0 else secs
@@ -166,6 +182,23 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     if hook:
         ev.append(f"Dialogue: 1,{ts(0)},{ts(hook_end)},Hook,,0,0,0,,{{\\fad(0,180)\\fscx92\\fscy92\\t(0,120,\\fscx100\\fscy100)}}{_fonts(esc(hook))}")
     return hdr + "\n".join(ev) + "\n"
+
+
+def style_preview(name, png):
+    """A picture of one caption style, drawn by the same code and renderer as the real clips (Settings > Captions)."""
+    import subprocess
+    png = Path(png); png.parent.mkdir(parents=True, exist_ok=True)
+    words = [{"w": w, "s": i * 0.4, "e": i * 0.4 + 0.4} for i, w in enumerate(["That", "was", "insane", "bro"])]
+    ass = png.with_suffix(".ass")
+    ass.write_text(build_ass(words, 0.0, 2.0, "", 960, style=name), encoding="utf-8")
+    at = 0.2 if STYLES[name]["n"] == 1 else 0.6  # a moment with the highlight on a word in the middle
+    r = subprocess.run([tool("ffmpeg"), "-y", "-v", "error", "-f", "lavfi", "-i", f"gradients=s={W}x{H}:c0=0x3a2a6a:c1=0x1d5a63:x0=0:y0=760:x1={W}:y1=1160:speed=0.00001:d=2",
+                        "-vf", f"ass={ass.name},crop={W}:400:0:760,scale=540:200", "-ss", str(at), "-frames:v", "1", png.name],
+                       cwd=png.parent, capture_output=True, timeout=60, creationflags=0x08000000 if sys.platform == "win32" else 0)
+    ass.unlink(missing_ok=True)
+    if r.returncode or not png.exists():
+        raise RuntimeError(r.stderr.decode("utf-8", "replace")[-200:])
+    return png
 
 
 CAP_Y = {"fill": 1380, "blur": 1460, "facecam": 1120, "react": 1560}
@@ -367,6 +400,15 @@ def game_offset(video, s0, e0, src, cam_box):
     return bx
 
 
+def caption_goal(cfg, translate_to, trusted_lang, heard):
+    """The language the captions must be translated into, or None. Settings > Captions "force a language" wins: every clip not already in it. Otherwise only
+    translate_to (the "translate English videos" choice), and only for speech that is surely English."""
+    force = cfg.get("caption_force")
+    if force:
+        return force if heard != force else None
+    return translate_to if translate_to and trusted_lang == "en" and translate_to != "en" else None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("job"); ap.add_argument("--pick", type=int, default=1)
@@ -376,6 +418,7 @@ def main():
     ap.add_argument("--title-secs", type=float, default=0, help="0 = whole clip")
     ap.add_argument("--captions", choices=["word", "bubble", "none"], default="word")
     ap.add_argument("--hook", default="")
+    ap.add_argument("--caption-style", choices=list(STYLES), help="default: Settings > Captions")
     ap.add_argument("--caption-lang", help="translate the captions into this language code (Settings > Caption language); the audio stays as it is")
     ap.add_argument("--allow-profanity", action="store_true", help="keep swear words in captions (slurs are always masked)")
     ap.add_argument("--cam", default="auto", help="auto (find the webcam) or x:y:w:h fractions")
@@ -446,12 +489,16 @@ def main():
     if title and layout == 'facecam':
         cap_y = 1500  # keep the word captions clear of the seam title
     ass = out / f"clip_{a.pick}.ass"
+    try:
+        cfg = load_json(Path(__file__).resolve().parent.parent / "autopost_config.json")
+    except Exception:
+        cfg = {}
     caps = a.captions
-    lang_code, captions_off = None, None
+    lang_code, captions_off, info_lang = None, None, None
     try:
         import langkit
         lf = d / "lang.json"
-        info = load_json(lf) if lf.exists() else None
+        info = info_lang = load_json(lf) if lf.exists() else None
         lang_code = (info or {}).get("language") if langkit.trusted(info) else None
         if caps != 'none' and info:
             plan = langkit.caption_plan(info, [w for w in words if s0 <= w["s"] < e0])
@@ -467,19 +514,21 @@ def main():
             cap_words = words
         except Exception as ex:
             print(f"captions: timing check skipped ({str(ex)[:60]})")
-    if cap_words and a.caption_lang and lang_code == "en" and a.caption_lang != "en":  # an English video: translate its captions into the one language chosen in Settings (videos already in a picked language are left alone)
+    heard = lang_code or ((info_lang or {}).get("language"))
+    target = caption_goal(cfg, a.caption_lang, lang_code, heard)
+    if cap_words and target:
         try:
-            import captions_translate, json, textutil
-            cfg_t = json.loads((Path(__file__).resolve().parent.parent / "autopost_config.json").read_text(encoding="utf-8"))
-            tw = captions_translate.translate_words([w for w in words if s0 <= w["s"] < e0 and w["w"]], textutil.LANGS.get(a.caption_lang, a.caption_lang), cfg_t)
+            import captions_translate, textutil
+            tw = captions_translate.translate_words([w for w in words if s0 <= w["s"] < e0 and w["w"]], textutil.LANGS.get(target, target), cfg)
             if tw:
-                cap_words, lang_code = tw, a.caption_lang
-                print(f"captions: translated into {a.caption_lang}")
+                cap_words, lang_code = tw, target
+                print(f"captions: translated into {target}")
             else:
                 print("captions: translation unavailable (no AI set up or no valid answer): keeping the original captions")
         except Exception as ex:
             print(f"captions: translation skipped ({str(ex)[:60]})")
-    ass.write_text(build_ass(cap_words, s0, e0, "", cap_y, title=title, caps=caps, profanity=a.allow_profanity, lang=lang_code), encoding="utf-8")
+    ass.write_text(build_ass(cap_words, s0, e0, "", cap_y, title=title, caps=caps, profanity=a.allow_profanity, lang=lang_code,
+                             style=a.caption_style or cfg.get("caption_style") or "classic"), encoding="utf-8")
     src = None; gx = None
     if layout == 'react':
         from common import ffprobe

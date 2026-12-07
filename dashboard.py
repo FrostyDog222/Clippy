@@ -727,6 +727,9 @@ def clean(new, old):
     out["creators"] = [str(s)[:60] for s in new["creators"]][:50]
     out["twitch_clips"] = new.get("twitch_clips") if new.get("twitch_clips") in ("first", "only", "off") else "first"
     out["twitch_period"] = new.get("twitch_period") if new.get("twitch_period") in ("week", "month", "all") else "week"
+    import cut
+    out["caption_style"] = new.get("caption_style") if new.get("caption_style") in cut.STYLES else "classic"
+    out["caption_force"] = new.get("caption_force") if new.get("caption_force") in textutil.LANGS else ""  # "" = captions in the language of the clip
     out["use_vulkan"] = bool(new.get("use_vulkan", False))  # speech recognition on the graphics card (only used when the Vulkan program and model are installed)
     out["translate_english"] = bool(new.get("translate_english", False))  # also look for English videos and translate their captions and titles into ONE of the picked languages
     out["caption_language"] = new.get("caption_language") if new.get("caption_language") in textutil.LANGS and new.get("caption_language") != "en" else ""
@@ -987,6 +990,17 @@ def clip_words(d, stem=None):
 
 
 LAYOUTS = ("blur", "facecam", "fill")
+
+
+def caption_preview(name):
+    """PNG bytes of a caption style (drawn once, redrawn when cut.py changes); None when the name is unknown."""
+    import cut
+    if name not in cut.STYLES:
+        return None
+    png = R / "jobs" / "capstyles" / f"{name}-{int(pathlib.Path(cut.__file__).stat().st_mtime)}.png"
+    if not png.exists():
+        cut.style_preview(name, png)
+    return png.read_bytes()
 
 
 def review_frame(stem):
@@ -1555,6 +1569,15 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Disposition", f'attachment; filename="clippy-backup-{dt.date.today().isoformat()}.json"')
             self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
+        mc = re.match(r"^/api/capstyle/([a-z]+)\.png$", self.path.split("?")[0])
+        if mc and self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost"):
+            try:
+                pb = caption_preview(mc.group(1))
+            except Exception:
+                pb = None
+            if not pb:
+                return self.send(404, "no preview", "text/plain")
+            self.send_response(200); self.send_header("Content-Type", "image/png"); self.send_header("Content-Length", str(len(pb))); self.end_headers(); self.wfile.write(pb); return
         mf = re.match(r"^/api/review/frame/(\d+__clip_[A-Za-z0-9_-]+)\.jpg$", self.path.split("?")[0])
         if mf and self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost"):  # a still of the clip's source, to mark the webcam by hand
             jb = review_frame(mf.group(1))
