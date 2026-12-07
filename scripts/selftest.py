@@ -1920,6 +1920,17 @@ def test_a_long_video_is_looked_at_in_other_places_each_time():
     assert st["rejected"] == ["b"]                                                                                          # the 1-day one is free again, the 4-day one is not
 
 
+def test_captions_that_start_late_after_a_pause_are_pulled_to_the_voice():
+    import cut
+    words = [{"w": "how", "s": 10.0, "e": 10.4}, {"w": "doing,", "s": 10.4, "e": 12.73}, {"w": "sir?", "s": 12.73, "e": 13.2}, {"w": "oh", "s": 14.0, "e": 14.3}]
+    speech = [(9.98, 10.9), (12.26, 13.3), (13.98, 14.4)]
+    got = cut.pull_late_words(words, speech)
+    assert got[2]["s"] == 12.26 and got[1]["e"] == 12.26                         # the late word moves to the voice, the one before ends there
+    assert got[0]["s"] == 10.0 and got[3]["s"] == 14.0                            # words already on time are left alone
+    assert all(g["s"] <= w["s"] for g, w in zip(got, words)) and words[2]["s"] == 12.73   # only ever earlier, and the input is not changed
+    assert cut.pull_late_words(words, []) == words
+
+
 def test_googles_address_is_corrected_so_the_chat_calls_find_the_model():
     g = "https://generativelanguage.googleapis.com/v1beta/openai"
     assert all(ai_title.norm_url(u) == g for u in (g, g + "/", "https://generativelanguage.googleapis.com/v1beta", "https://generativelanguage.googleapis.com/v1beta/", "https://generativelanguage.googleapis.com"))

@@ -231,6 +231,35 @@ def panel_crop(box, face, sw, sh, ph=int(H * 0.38), zoom=3.4):
     return ev(cw), ev(ch), ev(x0), ev(y0)
 
 
+def pull_late_words(words, speech, tol=0.15):
+    """The speech recognition sometimes stamps the first word after a pause late (the caption then appears after the voice). Each time speech starts again after a quiet moment,
+    the first word near it that begins more than `tol` seconds late is moved to that start. Words are only ever moved EARLIER. speech = [(start, end)] in the same clock
+    as the words; returns a new list."""
+    out = [dict(w) for w in words]
+    prev_end = None
+    for on, off in speech:
+        quiet_before = prev_end is None or on - prev_end >= 0.4
+        prev_end = off
+        if not quiet_before:
+            continue
+        i = next((i for i, w in enumerate(out) if on - 0.3 <= w["s"] <= min(off, on + 1.2)), None)
+        if i is not None and out[i]["s"] > on + tol and (i == 0 or out[i - 1]["s"] < on):
+            out[i]["s"] = round(on, 2)
+            if i and out[i - 1]["e"] > on:
+                out[i - 1]["e"] = round(on, 2)
+    return out
+
+
+def speech_starts(video, s0, e0):
+    """[(start, end)] of speech between s0 and e0 of the video, in the video's clock (the voice detector that comes with the speech recognition)."""
+    import subprocess
+    import numpy as np
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    r = subprocess.run([tool("ffmpeg"), "-v", "error", "-ss", f"{s0:.3f}", "-to", f"{e0:.3f}", "-i", str(video), "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], capture_output=True, timeout=120)
+    pcm = np.frombuffer(r.stdout, np.int16).astype(np.float32) / 32768
+    return [(s0 + x["start"] / 16000, s0 + x["end"] / 16000) for x in get_speech_timestamps(pcm, VadOptions(min_silence_duration_ms=400, speech_pad_ms=0))]
+
+
 def group_crop(faces, sw, sh, ph=int(H * 0.38)):
     """The webcam panel when two or three people sit in the webcam: one crop of the panel's shape that holds all of them (shoulders included), instead of a close-up of
     one face with the others cut off. faces are fractions of the source frame; returns (w, h, x, y) in source pixels."""
@@ -432,6 +461,12 @@ def main():
     except Exception as ex:
         print(f"captions: language check skipped ({str(ex)[:60]})")
     cap_words = words if caps != 'none' else []
+    if cap_words:
+        try:  # captions that appear late after a pause are pulled back to where the voice really starts
+            words = pull_late_words(words, speech_starts(c['source'], s0, e0))
+            cap_words = words
+        except Exception as ex:
+            print(f"captions: timing check skipped ({str(ex)[:60]})")
     if cap_words and a.caption_lang and lang_code == "en" and a.caption_lang != "en":  # an English video: translate its captions into the one language chosen in Settings (videos already in a picked language are left alone)
         try:
             import captions_translate, json, textutil
