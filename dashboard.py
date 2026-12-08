@@ -42,7 +42,7 @@ def read_cfg():
             if secretstore.exists("title_api_key") and not secretstore.exists("key_p1"):
                 secretstore.save("key_p1", secretstore.load("title_api_key"))
     c.setdefault("live_watch", False); c.setdefault("live_max_streams", 3); c.setdefault("ai_check", False); c.setdefault("quality", "strict")
-    c.setdefault("twitch_clips", "first"); c.setdefault("twitch_period", "week"); c.setdefault("twitch_per_streamer", 6); c.setdefault("videos_per_creator", 5); c.setdefault("youtube_cookies", True); c.setdefault("twitch_priority", False); c.setdefault("use_kick", True); c.setdefault("ai_examples", False)  # Twitch clips (made by viewers): where to look, how far back, how many per streamer
+    c.setdefault("twitch_clips", "first"); c.setdefault("twitch_period", "week"); c.setdefault("twitch_per_streamer", 6); c.setdefault("videos_per_creator", 5); c.setdefault("youtube_cookies", True); c.setdefault("twitch_priority", False); c.setdefault("use_kick", True); c.setdefault("platforms", textutil.platforms(c)); c.setdefault("ai_examples", False)  # Twitch clips (made by viewers): where to look, how far back, how many per streamer
     for k_, v_ in (("window_start", "09:00"), ("window_end", "22:30"), ("creator_mode", "rotate"), ("creators", []), ("posts_per_day", 3), ("min_gap_minutes", 120), ("max_per_creator_per_day", 1),
                    ("start_date", dt.date.today().isoformat()), ("use_trending_fallback", True)):  # the basics an old or hand-made settings file may lack
         c.setdefault(k_, v_)
@@ -275,6 +275,8 @@ def stop_runs():
             break
         time.sleep(0.3)
     still = _pidfile_alive(R / "live_watch.pid")
+    if not still:
+        LIVE_STATUS.unlink(missing_ok=True)  # a fresh-looking status of the dead watcher would block the next Run now for 90 s
     for f in (R / "autorun.pid", R / "post.lock", SUSP):
         f.unlink(missing_ok=True)
     for s in REVIEW_STATUS.values():
@@ -739,6 +741,7 @@ def clean(new, old):
         out["twitch_per_streamer"] = 6
     out["twitch_priority"] = bool(new.get("twitch_priority", False))
     out["use_kick"] = bool(new.get("use_kick", True))
+    out["platforms"] = textutil.platforms(new)  # where to look, in order
     out["ai_examples"] = bool(new.get("ai_examples", False))
     out["use_trending_fallback"] = bool(new["use_trending_fallback"])
     out["trending_any"] = bool(new.get("trending_any", False))
@@ -2219,7 +2222,7 @@ def diagnostics_text():
         pass
     try:
         c = read_cfg()
-        keys = ("title_writer", "languages", "topic", "quality", "run_source", "auto_source", "twitch_clips", "twitch_period", "twitch_per_streamer", "use_kick", "videos_per_creator", "live_max_streams", "clip_seconds",
+        keys = ("title_writer", "languages", "topic", "quality", "run_source", "auto_source", "twitch_clips", "twitch_period", "twitch_per_streamer", "use_kick", "platforms", "videos_per_creator", "live_max_streams", "clip_seconds",
                 "layout", "autopilot", "auto_post", "posts_per_day", "clips_per_run", "youtube_cookies", "ai_check", "network_guard", "post_youtube", "post_tiktok", "upload_method")
         out.append("settings: " + json.dumps({k: c.get(k) for k in keys if k in c}, ensure_ascii=False))
         out.append(f"streamers in the list: {len(c.get('creators') or [])}   AI models: {len(c.get('ai_profiles') or [])}")

@@ -226,7 +226,22 @@ def test_kick_rows_live_chat_and_links():
     assert kick.chat_line(line) == ("u", "KEKW no way") and kick.chat_line("{}") is None
     assert live.kick_login("https://kick.com/a") == "a" and live.kick_login("https://kick.com/a/videos/1") is None
     assert live_watch.parse_target("https://kick.com/a") == ("Kick", "https://kick.com/a")
-    assert autorun.interleave([1, 2, 3], [9]) == [1, 9, 2, 3]
+    import textutil
+    assert textutil.platforms({}) == ["twitch", "kick", "youtube"]                                                # the default order
+    assert textutil.platforms({"twitch_clips": "only", "use_kick": False}) == ["twitch"] and textutil.platforms({"twitch_clips": "off"}) == ["kick", "youtube"]   # older settings are kept
+    assert textutil.platforms({"platforms": ["youtube", "kick", "nope", "kick"], "twitch_clips": "only"}) == ["youtube", "kick"] and textutil.platforms({"platforms": []})
+    saved = autorun.textutil.platforms, live_watch.streams.youtube, live_watch.streams.twitch, kick.live
+    try:
+        row = lambda p, n: {"platform": p, "channel": n, "title": "gta 6", "url": "u" + n, "viewers": 5, "game": "gta 6"}
+        live_watch.streams.youtube = lambda q, n: [row("YouTube", "y")]
+        live_watch.streams.twitch = lambda g: [row("Twitch", "t")]
+        kick.live = lambda c: row("Kick", "k")
+        got = live_watch.discover({"topic": "GTA 6", "creators": [], "platforms": ["kick", "twitch"], "languages": []})
+        assert [s["platform"] for s in got] == ["Twitch"]                                                          # YouTube unticked; Kick only looks at listed streamers
+        got = live_watch.discover({"topic": "GTA 6", "creators": ["zzz"], "platforms": ["kick", "youtube", "twitch"], "languages": []})
+        assert [s["platform"] for s in got] == ["Kick", "YouTube", "Twitch"], got                                   # the chosen order
+    finally:
+        _, live_watch.streams.youtube, live_watch.streams.twitch, kick.live = saved
 
 
 def test_prepare_only_schedule():
@@ -2086,6 +2101,28 @@ def test_finish_now_cuts_what_was_found_and_ends_the_run():
         assert autorun.try_videos(nxt, {}, "sf", True, 10) == 0 and seen == []                                # nothing held: it just ends
     finally:
         autorun.FINISH, autorun.cut_pending, autorun.log, autorun.progress = saved[:4]; autorun.PENDING[:] = saved[4]
+
+
+def test_no_topic_accepts_irl():
+    keep = ai_check.TOPIC_ANY, ai_check.TOPIC_GTA, ai_check.TOPIC_NAME
+    try:
+        ai_check.TOPIC_ANY, ai_check.TOPIC_GTA, ai_check.TOPIC_NAME = True, False, "creator"
+        for p in (ai_check.PROMPT, ai_check.WATCH_PROMPT):
+            q = ai_check._topicize(p)
+            assert "real life, just chatting" in q and "Grand Theft Auto" not in q, q
+    finally:
+        ai_check.TOPIC_ANY, ai_check.TOPIC_GTA, ai_check.TOPIC_NAME = keep
+
+
+def test_a_frozen_live_recording_is_noticed():
+    import live, pathlib, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        ld = pathlib.Path(d); mark = [None, 0]
+        (ld / "seg_00000.ts").write_bytes(b"a")
+        assert not live.stalled(ld, mark, 10)
+        (ld / "seg_00000.ts").write_bytes(b"ab")
+        assert not live.stalled(ld, mark, 500)  # it grew
+        assert live.stalled(ld, mark, 500 + live.STALL_S + 1)
 
 
 if __name__ == "__main__":

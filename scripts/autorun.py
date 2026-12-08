@@ -247,11 +247,6 @@ def creator_kick_videos(creator, skip_ids):
             and (TP["any"] or TP["matches"](v["game"]) or TP["matches"](v["title"]))]
 
 
-def interleave(a, b):
-    """Kick view counts are far smaller than Twitch's: taking turns keeps one platform from pushing the other out."""
-    return [x for i in range(max(len(a), len(b))) for x in a[i:i + 1] + b[i:i + 1]]
-
-
 def search_trending(skip_channels, skip_ids):
     """Popular videos on the topic (or just whatever is trending, when no topic is set) right now across YouTube (one video per channel), most viewed first, only the last few days."""
     best = {}
@@ -1204,7 +1199,8 @@ def configure(cfg):
     TP = topic_mod.info(cfg)
     try:
         import ai_check, ai_title
-        ai_check.TOPIC_NAME = ai_title.TOPIC_NAME = TP["name"]; ai_check.TOPIC_GTA = TP["gta"]
+        ai_check.TOPIC_ANY = TP["any"] or not str(cfg.get("topic", "GTA 6") or "").strip()
+        ai_check.TOPIC_NAME = ai_title.TOPIC_NAME = "creator" if ai_check.TOPIC_ANY else TP["name"]; ai_check.TOPIC_GTA = TP["gta"]
         _l = textutil.allowed_languages(cfg)
         _cl = textutil.caption_target(cfg)  # translating English videos: the titles are in that one language too
         ai_title.LANG_NAME = textutil.LANGS.get(_cl, "") if _cl else (textutil.LANGS.get(_l[0], "") if _l and len(_l) == 1 and _l[0] != "en" else "")
@@ -1290,7 +1286,7 @@ def _main():
     if left and a.manual:  # you pressed Run now: try YouTube again (if it is still blocked the pause simply starts over)
         BLOCK_F.unlink(missing_ok=True); log(f"YOUTUBE PAUSE: ignored, you started this run yourself (it had {left // 60} min left)"); left = 0
     if left:  # a cooldown is running: no YouTube searches or downloads, but Twitch clips do not need YouTube
-        if cfg.get("twitch_clips") == "off" or not (creators or trending_on):
+        if textutil.platforms(cfg) == ["youtube"] or not (creators or trending_on):
             progress(100, f"Paused: YouTube asked to confirm 'not a bot', retrying in {left // 60} min. Sign in to YouTube in Accounts, or press Run now to try again"); log(f"YOUTUBE BLOCK: waiting {left // 60} more minutes before touching YouTube again"); return 0
         YT_OFF = True; log(f"YOUTUBE BLOCK: {left // 60} min left, so only Twitch clips are used in this run")
     try:  # yt-dlp must be current before any YouTube work: check PyPI first (at most every 6 h; installs + self-tests + rolls back on failure)
@@ -1309,69 +1305,72 @@ def _main():
         creators = [c for c in creators if not any(norm(c) in d or d in norm(c) for d in skip_ch)]
     again = {vid for vid in (set(st["used_video_ids"]) | review_ids()) if revisitable(st, vid)} - set(st["rejected"])  # a long video that already gave a clip is looked at again, in other parts, after a day
     skip_ids = (set(st["used_video_ids"]) | review_ids()) - again | set(st["rejected"])
-    # 0) Twitch first: clips the streamers' own audiences made (already picked by viewers), from every streamer on the list plus trending, most viewed first
-    tw_only = cfg.get("twitch_clips") == "only"  # Settings: only Twitch clips (made by viewers), no YouTube videos
-    tw_off = cfg.get("twitch_clips") == "off"  # Settings: only YouTube videos, no Twitch clips at all
+    # 1) the user's streamers, one platform after the other in the order chosen in Settings (Twitch clips, Kick clips then past broadcasts, YouTube videos)
+    plat = textutil.platforms(cfg)
     tw_period = {"month": "LAST_MONTH", "all": "ALL_TIME"}.get(cfg.get("twitch_period"), "LAST_WEEK")
     try:
         tw_per = max(3, min(15, int(cfg.get("twitch_per_streamer", 6) or 6)))
     except (TypeError, ValueError):
         tw_per = 6
-    pool = []
-    for creator in ([] if tw_off else creators[:10]):
-        try:
-            pool += [(c, creator) for c in creator_twitch_clips(creator, skip_ids, tw_per, tw_period)]
-        except Exception as e:
-            log(f"  Twitch clips of {creator} unavailable ({str(e)[:60]})")
-    kpool = []
-    for creator in (creators[:10] if cfg.get("use_kick", True) else []):
-        try:
-            kpool += [(c, creator) for c in creator_kick_clips(creator, skip_ids, tw_per, tw_period)]
-        except Exception as e:
-            log(f"  Kick clips of {creator} unavailable ({str(e)[:60]})")
-    seen, ranked = set(), []  # (trending is NOT mixed in here: it is only a backup, below, when the streamers gave nothing)
-    by_views = lambda t: -t[0]["views"]
-    for c, who in interleave(sorted(pool, key=by_views), sorted(kpool, key=by_views)):
-        if c["id"] not in seen and (a.only is None or c["id"] == a.only):
-            seen.add(c["id"]); ranked.append((c, who))
-    if ranked:
-        progress(12, "Clips picked by the audience")
-        log(f"Viewer clips first: {len(ranked)} viewer-made clips{f' ({len(kpool)} from Kick)' if kpool else ''} (most viewed: {max(c['views'] for c, _ in ranked)} views, {ranked[0][0]['channel']}); looking at the top {min(max(8, tw_per * 2), len(ranked))}" + (f" (last {cfg.get('twitch_period', 'week')}, up to {tw_per} per streamer)" if (tw_per != 6 or tw_period != "LAST_WEEK") else ""))
+    creators = creator_order(creators, st)
+    log("looking on " + ", then ".join({"twitch": "Twitch", "kick": "Kick", "youtube": "YouTube"}[p] for p in plat)
+        + (f"; streamers in this order (best results first): {', '.join(creators)}" if len(creators) > 1 else ""))
+    seen = set()  # (trending is NOT mixed in here: it is only a backup, below, when the streamers gave nothing)
+
+    def viewer_clips(name, getter):
+        """The most viewed clips of all the streamers on one platform. An exit code when the run is over, else None."""
+        pool = []
+        for creator in creators[:10]:
+            try:
+                pool += [(c, creator) for c in getter(creator, skip_ids, tw_per, tw_period)]
+            except Exception as e:
+                log(f"  {name} clips of {creator} unavailable ({str(e)[:60]})")
+        ranked = []
+        for c, who in sorted(pool, key=lambda t: -t[0]["views"]):
+            if c["id"] not in seen and (a.only is None or c["id"] == a.only):
+                seen.add(c["id"]); ranked.append((c, who))
+        if not ranked:
+            return None
+        progress(12, f"{name} clips picked by the audience")
+        log(f"{name} clips: {len(ranked)} viewer-made (most viewed: {ranked[0][0]['views']} views, {ranked[0][0]['channel']}); looking at the top {min(max(8, tw_per * 2), len(ranked))}" + (f" (last {cfg.get('twitch_period', 'week')}, up to {tw_per} per streamer)" if (tw_per != 6 or tw_period != "LAST_WEEK") else ""))
         for c, who in ranked[:max(8, tw_per * 2)]:
             code = try_videos([c], st, sf, a.dry, 20, who)
             if code is not None:
                 return code
-        code = flush(a.dry)  # good moments, none great: cut the best of them before looking at YouTube at all
-        if code is not None:
-            return code
-    if cfg.get("twitch_priority") and not tw_only and not tw_off:  # Settings: prioritize viewer-made Twitch clips: the topic's most viewed Twitch clips (any streamer) are looked at BEFORE any YouTube video
-        extra = [v for v in search_twitch_clips(skip_ids) if v["id"] not in seen and (a.only is None or v["id"] == a.only)]
-        if extra:
-            seen |= {v["id"] for v in extra}
-            log(f"Twitch clips first: {len(extra)} more viewer-made clips on the topic, looked at before any YouTube video")
-            code = try_videos(extra, st, sf, a.dry, 22)
+        return flush(a.dry)  # good moments, none great: cut the best of them before looking any further
+
+    def creator_by_creator(name, getter):
+        for ci, creator in enumerate(creators[:10]):
+            progress(10 + ci * 2, f"Looking for {creator} on {name}")
+            log(f"creator: {creator} ({name})")
+            vids = getter(creator, skip_ids)
+            log(f"  {len(vids)} videos to look at")
+            code = try_videos(vids, st, sf, a.dry, 25, creator)
             if code is not None:
                 return code
             code = flush(a.dry)
             if code is not None:
                 return code
-    # 1) the user's list, in order (YouTube videos)
-    if tw_only:
-        log("Twitch clips only: YouTube videos of your streamers are skipped")
-    creators = creator_order(creators, st)
-    if len(creators) > 1:
-        log("streamers in this order (best results first): " + ", ".join(creators))
-    for ci, creator in enumerate([] if tw_only or (YT_OFF and not cfg.get("use_kick", True)) else creators[:10]):
-        progress(10 + ci * 2, f"Looking for {creator}")
-        log(f"creator: {creator}")
-        vids = [] if YT_OFF else creator_videos(creator, skip_ids)
-        if cfg.get("use_kick", True):
-            vids += creator_kick_videos(creator, skip_ids)
-        log(f"  {len(vids)} videos to look at")
-        code = try_videos(vids, st, sf, a.dry, 25, creator)
-        if code is not None:
-            return code
-        code = flush(a.dry)
+        return None
+
+    for p in plat:
+        code = None
+        if p == "twitch":
+            code = viewer_clips("Twitch", creator_twitch_clips)
+            if code is None and cfg.get("twitch_priority") and "youtube" in plat:  # also the topic's most viewed Twitch clips (any streamer), before going on
+                extra = [v for v in search_twitch_clips(skip_ids) if v["id"] not in seen and (a.only is None or v["id"] == a.only)]
+                if extra:
+                    seen |= {v["id"] for v in extra}
+                    log(f"Twitch clips first: {len(extra)} more viewer-made clips on the topic")
+                    code = try_videos(extra, st, sf, a.dry, 22)
+                    if code is None:
+                        code = flush(a.dry)
+        elif p == "kick":
+            code = viewer_clips("Kick", creator_kick_clips)
+            if code is None:
+                code = creator_by_creator("Kick", creator_kick_videos)
+        elif not YT_OFF:
+            code = creator_by_creator("YouTube", creator_videos)
         if code is not None:
             return code
     # 2) trending / popular: a BACKUP when the streamers gave nothing (or the list is empty). The "trending backup" switch alone decides it, in every mode.
@@ -1381,7 +1380,12 @@ def _main():
         log("trending: looking at what is popular " + ("right now (any topic)" if TP["any"] else "for " + TP["name"]))
         skip_ch |= {norm(c) for c in creators}  # those were already tried above
         skip_ids = skip_ids - ({a.only} if a.only else set())
-        vids = ([] if tw_off else search_twitch_clips(skip_ids)) + ([] if (tw_only or YT_OFF) else search_trending(skip_ch, skip_ids))  # viewer-made Twitch clips first (already picked by viewers)
+        vids = []
+        for p in plat:  # in the chosen order (Kick has no trending search)
+            if p == "twitch":
+                vids += search_twitch_clips(skip_ids)
+            elif p == "youtube" and not YT_OFF:
+                vids += search_trending(skip_ch, skip_ids)
         vids = [v for v in vids if v["id"] not in seen]  # the Twitch clips above were already judged
         vids = [v for v in vids if v["id"] == a.only] if a.only else vids
         log(f"  {len(vids)} trending candidates: " + ", ".join(v["channel"] for v in vids))

@@ -137,6 +137,18 @@ def kick_login(url):
     return m.group(1).lower() if m else None
 
 
+STALL_S = 90  # a recording that has not grown for this long is dead (ffmpeg can hang for ever after a network drop)
+
+
+def stalled(ld, mark, t):
+    """mark = [newest segment (name, size), when it last changed]; updated in place."""
+    segs = sorted(ld.glob("seg_*.ts"))
+    cur = (segs[-1].name, segs[-1].stat().st_size) if segs else None
+    if cur != mark[0]:
+        mark[:] = cur, t
+    return t - mark[1] > STALL_S
+
+
 class Recorder:
     def __init__(self, ld, url, minutes):
         self.ld, self.csv = ld, ld / "segments.csv"
@@ -315,11 +327,15 @@ def main():
             fh.write(row)
         print(("clip " + out.name if ok else "cut failed") + f" (spike at {off}, {rate} msgs/{a.window}s, {words})", flush=True)
 
+    mark = [None, start]
     try:
         while now() < end_at and rec.alive():
             time.sleep(1)
             tail.poll()
             t = now()
+            if stalled(ld, mark, t):
+                print("the recording stopped growing (network drop?): ending, the watcher reconnects", flush=True)
+                break
             if rec.t0 is None and any(ld.glob("seg_*.ts")):
                 rec.t0 = t
             e = int(t) - 3  # let chat batches land before judging a second

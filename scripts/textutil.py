@@ -75,6 +75,20 @@ def allowed_languages(cfg):
     return out
 
 
+PLATFORMS = ("twitch", "kick", "youtube")
+
+
+def platforms(cfg):
+    """Where Clippy looks, in the order it looks (Settings > Streamers). A config from before this setting is read from "Twitch clips" and "Also look on Kick"."""
+    v = cfg.get("platforms")
+    got = [p for p in dict.fromkeys(v) if p in PLATFORMS] if isinstance(v, list) else []
+    if got:
+        return got
+    tw = cfg.get("twitch_clips")
+    kick = ["kick"] if cfg.get("use_kick", True) else []
+    return (kick + ["youtube"]) if tw == "off" else ["twitch"] + kick + ([] if tw == "only" else ["youtube"])
+
+
 def caption_target(cfg):
     """The ONE language English videos are translated into (Settings: "Also look for English videos and translate them"), or None when that is off.
     It is one of the picked languages (never English): the picked one when there is just one, else the one chosen in the dropdown (the first picked when none is)."""

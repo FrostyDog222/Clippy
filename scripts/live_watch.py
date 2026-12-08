@@ -44,7 +44,8 @@ def discover(cfg):
     """Live streams on the dashboard topic (or just the most watched when no topic): the user's list first (when live), then the most watched. Returns dicts with platform/channel/title/url/viewers/creator."""
     import topic as topic_mod
     tp = topic_mod.info(cfg); found = []
-    for attempt in (1, 2):  # the YouTube search sometimes comes back empty under load: try once more
+    plat = autorun.textutil.platforms(cfg)
+    for attempt in (1, 2) if "youtube" in plat else ():  # the YouTube search sometimes comes back empty under load: try once more
         try:
             yt = streams.youtube(tp["live_query"] + " live", 15)
         except BaseException as e:  # yt-dlp helpers call sys.exit on failure
@@ -53,13 +54,14 @@ def discover(cfg):
             found += yt; break
         time.sleep(5)
     else:
-        log("no YouTube live streams found")
+        if "youtube" in plat:
+            log("no YouTube live streams found")
     try:
-        if not tp["any"]:
+        if not tp["any"] and "twitch" in plat:
             found += streams.twitch("Grand Theft Auto VI" if tp["gta"] else tp["name"])
     except Exception as e:
         log(f"twitch search failed: {e}")
-    if cfg.get("use_kick", True):  # Kick has no topic search here: only the streamers on your list
+    if "kick" in plat:  # Kick has no topic search here: only the streamers on your list
         import kick
         for c in list(cfg.get("creators") or [])[:10]:
             try:
@@ -85,7 +87,7 @@ def discover(cfg):
             continue
         mine = next((c for c in creators if norm(c) in norm(ch) or (norm(ch) and norm(ch) in norm(c))), None)
         out.append({**s, "creator": mine})
-    return sorted(out, key=lambda s: (s["creator"] is None, -(s.get("viewers") or 0)))
+    return sorted(out, key=lambda s: (s["creator"] is None, plat.index(s["platform"].lower()), -(s.get("viewers") or 0)))  # your streamers, then your platform order, then viewers
 
 
 class Watch:
