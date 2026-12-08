@@ -212,6 +212,23 @@ def test_caption_styles_and_forced_language():
     assert cut.caption_goal({}, "ro", "en", "en") == "ro" and cut.caption_goal({}, "ro", "es", "es") is None and cut.caption_goal({}, None, "en", "en") is None
 
 
+def test_kick_rows_live_chat_and_links():
+    import json as _j, kick, live, live_watch, autorun
+    es = [{"url": "https://kick.com/a/clips/clip_1#x", "id": "clip_1", "title": "funny", "duration": 30, "view_count": 500, "categories": ["Just Chatting"], "channel": "A"},
+          {"url": "https://kick.com/a/clips/clip_2", "id": "clip_2", "title": "big win", "categories": ["Slots & Casino"]},
+          {"url": "https://kick.com/a/videos/3", "id": "3", "title": "x", "availability": "subscriber_only"}]
+    got = kick.rows(es, "kc:", "a")
+    assert [r["id"] for r in got] == ["kc:clip_1"] and got[0]["url"].endswith("clip_1") and got[0]["kick"]      # casino and subscriber-only are skipped
+    ch = {"slug": "a", "user": {"username": "A"}, "livestream": {"session_title": "hi", "viewer_count": 9, "language": "English", "categories": [{"name": "GTA V"}]}}
+    assert kick.live_row(ch)["lang"] == "en" and kick.live_row({**ch, "livestream": None}) is None
+    assert kick.live_row({**ch, "livestream": {**ch["livestream"], "categories": [{"name": "Slots & Casino"}]}}) is None
+    line = _j.dumps({"push": {"pub": {"data": {"event": "App\\Events\\ChatMessageEvent", "data": _j.dumps({"content": "[emote:1:KEKW] no way", "sender": {"username": "u"}})}}}})
+    assert kick.chat_line(line) == ("u", "KEKW no way") and kick.chat_line("{}") is None
+    assert live.kick_login("https://kick.com/a") == "a" and live.kick_login("https://kick.com/a/videos/1") is None
+    assert live_watch.parse_target("https://kick.com/a") == ("Kick", "https://kick.com/a")
+    assert autorun.interleave([1, 2, 3], [9]) == [1, 9, 2, 3]
+
+
 def test_prepare_only_schedule():
     import json, sys, tempfile, time
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))

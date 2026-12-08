@@ -2,7 +2,7 @@
 Loaded automatically in every Python process of this project's venv by sitecustomize.py (see scripts/sitecustomize_clippy.py; setup.bat installs it).
 Everything else is refused at the DNS/connect level and written to netguard.log. Loopback (127.0.0.1) is always allowed.
 
-Allowed:   YouTube (+ its CDNs and the YouTube / Google / Gemini APIs), TikTok (+ its API), Twitch, and the official AI API address you entered;
+Allowed:   YouTube (+ its CDNs and the YouTube / Google / Gemini APIs), TikTok (+ its API), Twitch, Kick, and the official AI API address you entered;
            pypi.org only for the daily yt-dlp update check.
 Everything else (analytics, telemetry, model hubs, random hosts) is blocked. Chrome (the uploads) is a separate program: see the flags in upload.py.
 Config "network_guard": "enforce" | "log" (only record what would be blocked) | "off".   Env CLIPPY_NETGUARD overrides it."""
@@ -16,7 +16,8 @@ CFG = R / "autopost_config.json"
 BASE = ("youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com", "ytimg.com", "ggpht.com",          # YouTube (+ video/image CDNs)
         "google.com", "googleapis.com", "gstatic.com", "googleusercontent.com",                                    # Google: sign-in, YouTube Data API, Gemini API, static files
         "tiktok.com", "tiktokv.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokapis.com", "ttwstatic.com",   # TikTok (+ official API, static files)
-        "twitch.tv", "ttvnw.net", "jtvnw.net", "twitchcdn.net", "d1ndex63qxojbr.cloudfront.net")                                                    # Twitch (+ chat IRC, video, API)
+        "twitch.tv", "ttvnw.net", "jtvnw.net", "twitchcdn.net", "d1ndex63qxojbr.cloudfront.net",                                                    # Twitch (+ chat IRC, video, API)
+        "kick.com", "live-video.net", "d26yk4zpyhjeeq.cloudfront.net")                          # Kick (+ chat, clips, live and past broadcasts)
 PYPI = ("pypi.org", "files.pythonhosted.org")   # only for the daily yt-dlp update check (scripts/update_ytdlp.py sets CLIPPY_ALLOW_PYPI)
 ALLOWED_IPS, _seen, _cache = set(), set(), {"t": 0, "cfg": {}}
 _orig = {}

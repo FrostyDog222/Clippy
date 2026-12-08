@@ -3,7 +3,7 @@ explodes (WTF / OMG / NO WAY ...) cuts that moment, turns it into a Short and po
 Switched on from the dashboard ("Live chat watching"). The dashboard starts it; it exits by itself when the switch is off.
 
 python scripts/live_watch.py [--list] [--dry]    --list: only show which streams it would watch; --dry: cut clips but do not post
-Sources: YouTube and Twitch live streams. One upload at a time (post.lock is shared with autorun.py)."""
+Sources: YouTube and Twitch live streams, plus the Kick streams of the streamers on your list. One upload at a time (post.lock is shared with autorun.py)."""
 import argparse, datetime as dt, json, os, pathlib, random, re, shutil, subprocess, sys, time
 
 import os as _os
@@ -59,6 +59,15 @@ def discover(cfg):
             found += streams.twitch("Grand Theft Auto VI" if tp["gta"] else tp["name"])
     except Exception as e:
         log(f"twitch search failed: {e}")
+    if cfg.get("use_kick", True):  # Kick has no topic search here: only the streamers on your list
+        import kick
+        for c in list(cfg.get("creators") or [])[:10]:
+            try:
+                s = kick.live(c)
+            except Exception as e:
+                log(f"kick lookup failed: {e}"); continue
+            if s and (tp["any"] or tp["matches"](s["game"]) or tp["matches"](s["title"])):
+                found.append(s)
     creators, out = list(cfg.get("creators") or []), []
     for s in found:
         s["title"] = re.sub(r"\s*\d{4}-\d{2}-\d{2} \d{2}:\d{2}$", "", s.get("title") or "")  # yt-dlp appends the start time to live titles
@@ -173,15 +182,23 @@ def parse_target(to):
     to = (to or "").strip()
     if not to:
         return None
-    m = re.match(r"^https?://(?:www\.|m\.)?(twitch\.tv|youtube\.com|youtu\.be)/\S+$", to, re.I)
+    m = re.match(r"^https?://(?:www\.|m\.)?(twitch\.tv|kick\.com|youtube\.com|youtu\.be)/\S+$", to, re.I)
     if m:
-        return ("Twitch" if m.group(1).lower() == "twitch.tv" else "YouTube", to)
+        return ({"twitch.tv": "Twitch", "kick.com": "Kick"}.get(m.group(1).lower(), "YouTube"), to)
     login = re.sub(r"[^A-Za-z0-9_]", "", to)
     return ("Twitch", f"https://twitch.tv/{login}") if 3 <= len(login) <= 25 else None
 
 
 def lookup_live(platform, url, cfg):
     """The stream dict for a live stream the user chose, or None when it is not live right now (or cannot be read)."""
+    if platform == "Kick":
+        try:
+            import kick
+            name = url.split("kick.com/", 1)[1].split("/")[0].split("?")[0]
+            row = kick.live_row(kick._api(f"https://kick.com/api/v2/channels/{kick.slug(name)}"))  # a link you typed: the verified mark is not required
+        except Exception:
+            return None
+        return row and {**row, "creator": next((c for c in cfg.get("creators") or [] if norm(c) == norm(row["channel"])), None)}
     try:
         from yt_dlp import YoutubeDL
         with YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "socket_timeout": 20}) as y:

@@ -42,7 +42,7 @@ def read_cfg():
             if secretstore.exists("title_api_key") and not secretstore.exists("key_p1"):
                 secretstore.save("key_p1", secretstore.load("title_api_key"))
     c.setdefault("live_watch", False); c.setdefault("live_max_streams", 3); c.setdefault("ai_check", False); c.setdefault("quality", "strict")
-    c.setdefault("twitch_clips", "first"); c.setdefault("twitch_period", "week"); c.setdefault("twitch_per_streamer", 6); c.setdefault("videos_per_creator", 5); c.setdefault("youtube_cookies", True); c.setdefault("twitch_priority", False); c.setdefault("ai_examples", False)  # Twitch clips (made by viewers): where to look, how far back, how many per streamer
+    c.setdefault("twitch_clips", "first"); c.setdefault("twitch_period", "week"); c.setdefault("twitch_per_streamer", 6); c.setdefault("videos_per_creator", 5); c.setdefault("youtube_cookies", True); c.setdefault("twitch_priority", False); c.setdefault("use_kick", True); c.setdefault("ai_examples", False)  # Twitch clips (made by viewers): where to look, how far back, how many per streamer
     for k_, v_ in (("window_start", "09:00"), ("window_end", "22:30"), ("creator_mode", "rotate"), ("creators", []), ("posts_per_day", 3), ("min_gap_minutes", 120), ("max_per_creator_per_day", 1),
                    ("start_date", dt.date.today().isoformat()), ("use_trending_fallback", True)):  # the basics an old or hand-made settings file may lack
         c.setdefault(k_, v_)
@@ -284,14 +284,14 @@ def stop_runs():
     set_prog(-1, "Stopped by you: the run was ended (it cannot be resumed; press Run now to start a new one)" + (". The live watcher is still shutting down: press Stop now again if it is still there in a minute" if still else "") + (f". Autopilot stays ON and starts its next run in about {HOLD_MIN} minutes." if c.get("autopilot") else ""))
 
 
-CUSTOM_URL = re.compile(r"^https://((www\.|m\.)?youtube\.com/(watch\?v=|shorts/|live/)[\w-]{6,}|youtu\.be/[\w-]{6,}|(www\.)?twitch\.tv/videos/\d+|clips\.twitch\.tv/[\w-]+|(www\.)?twitch\.tv/\w+/clip/[\w-]+)([&?#/][^\s]*)?$")
+CUSTOM_URL = re.compile(r"^https://((www\.|m\.)?youtube\.com/(watch\?v=|shorts/|live/)[\w-]{6,}|youtu\.be/[\w-]{6,}|(www\.)?twitch\.tv/videos/\d+|clips\.twitch\.tv/[\w-]+|(www\.)?twitch\.tv/\w+/clip/[\w-]+|(www\.)?kick\.com/[\w-]+/(videos|clips)/[\w-]+)([&?#/][^\s]*)?$")
 
 
 def run_custom(url, clips=1, start=None, length=None, relaxed=False):
-    """Clip one link the user chose (a YouTube video / Short or a Twitch VOD / clip): the normal pipeline, but on that source only."""
+    """Clip one link the user chose (a YouTube video / Short or a Twitch / Kick VOD or clip): the normal pipeline, but on that source only."""
     url = str(url).strip()
     if not CUSTOM_URL.match(url):
-        raise ValueError("That link is not supported. Use a YouTube video / Short link, a Twitch VOD (twitch.tv/videos/123...) or a Twitch clip link.")
+        raise ValueError("That link is not supported. Use a YouTube video / Short link, a Twitch VOD (twitch.tv/videos/123...), or a Twitch or Kick clip / VOD link.")
     clips = max(1, min(5, int(clips or 1)))
     args = [BGPY, "scripts/autorun.py", "--force", "--url", url, "--clips", str(clips)]
     for flag, val, hi in (("--cstart", start, 100000), ("--clen", length, 600)):
@@ -326,7 +326,7 @@ def checks():
     extra = [("Claude CLI signed in (run: claude auth login)", claude_logged_in())] if read_cfg().get("uploader", "claude") == "claude" else []
     try:  # the network guard: only YouTube / TikTok / Twitch / official APIs may be contacted (scripts/netguard.py)
         sc = R / ".venv" / "Lib" / "site-packages" / "sitecustomize.py"
-        extra.append(("Network guard on: nothing but YouTube, TikTok, Twitch and official APIs can be reached",
+        extra.append(("Network guard on: nothing but YouTube, TikTok, Twitch, Kick and official APIs can be reached",
                       sc.exists() and "netguard" in sc.read_text(encoding="utf-8", errors="ignore") and read_cfg().get("network_guard", "enforce") == "enforce"))
     except Exception:
         pass
@@ -738,6 +738,7 @@ def clean(new, old):
     except (TypeError, ValueError):
         out["twitch_per_streamer"] = 6
     out["twitch_priority"] = bool(new.get("twitch_priority", False))
+    out["use_kick"] = bool(new.get("use_kick", True))
     out["ai_examples"] = bool(new.get("ai_examples", False))
     out["use_trending_fallback"] = bool(new["use_trending_fallback"])
     out["trending_any"] = bool(new.get("trending_any", False))
@@ -2218,7 +2219,7 @@ def diagnostics_text():
         pass
     try:
         c = read_cfg()
-        keys = ("title_writer", "languages", "topic", "quality", "run_source", "auto_source", "twitch_clips", "twitch_period", "twitch_per_streamer", "videos_per_creator", "live_max_streams", "clip_seconds",
+        keys = ("title_writer", "languages", "topic", "quality", "run_source", "auto_source", "twitch_clips", "twitch_period", "twitch_per_streamer", "use_kick", "videos_per_creator", "live_max_streams", "clip_seconds",
                 "layout", "autopilot", "auto_post", "posts_per_day", "clips_per_run", "youtube_cookies", "ai_check", "network_guard", "post_youtube", "post_tiktok", "upload_method")
         out.append("settings: " + json.dumps({k: c.get(k) for k in keys if k in c}, ensure_ascii=False))
         out.append(f"streamers in the list: {len(c.get('creators') or [])}   AI models: {len(c.get('ai_profiles') or [])}")

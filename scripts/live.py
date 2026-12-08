@@ -1,4 +1,4 @@
-"""Record a YouTube or Twitch (twitch.tv/<login>, no key) live stream and auto-cut clips when live chat spikes.
+"""Record a YouTube, Twitch or Kick (no key) live stream and auto-cut clips when live chat spikes.
 Twitch chat is read via anonymous IRC (twitch.py) instead of yt-dlp live_chat.
 
 Records the stream in 60 s segments into jobs/<id>/live/, reads live chat as it arrives, and on a chat
@@ -130,6 +130,11 @@ class TwitchTail(ChatTail):
 def twitch_login(url):
     m = re.match(r"https?://(?:www\.|m\.)?twitch\.tv/([A-Za-z0-9_]+)/?(?:[?#].*)?$", url)
     return m.group(1).lower() if m and m.group(1).lower() not in ("videos", "directory") else None
+
+
+def kick_login(url):
+    m = re.match(r"https?://(?:www\.)?kick\.com/([A-Za-z0-9_-]+)/?(?:[?#].*)?$", url)
+    return m.group(1).lower() if m else None
 
 
 class Recorder:
@@ -280,11 +285,11 @@ def main():
     end_at = start + a.minutes * 60 + 30
 
     rec = Recorder(ld, a.url, a.minutes)
-    login = twitch_login(a.url)
-    if login:
-        import threading, twitch
+    login, klogin = twitch_login(a.url), kick_login(a.url)
+    if login or klogin:
+        import kick, threading, twitch
         stop_chat = threading.Event()
-        chat_thread = threading.Thread(target=twitch.irc_chat, args=(login, ld / "chat.twitch.jsonl", stop_chat), daemon=True)
+        chat_thread = threading.Thread(target=twitch.irc_chat if login else kick.chat, args=(login or klogin, ld / "chat.twitch.jsonl", stop_chat), daemon=True)  # both write the same lines
         chat_thread.start()
         chat = None
         tail = TwitchTail(ld, start)
@@ -336,7 +341,7 @@ def main():
         print("stopping...", flush=True)
     finally:
         rec.stop()
-        if login:
+        if login or klogin:
             stop_chat.set()
             chat_thread.join(5)
         elif chat.poll() is None:

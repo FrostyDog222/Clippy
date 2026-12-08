@@ -225,6 +225,33 @@ def creator_twitch_clips(creator, skip_ids, top=3, period="LAST_WEEK"):
     return out[:top]
 
 
+def creator_kick_clips(creator, skip_ids, top=3, period="LAST_WEEK"):
+    """The same as creator_twitch_clips for the streamer's Kick channel. Marked "twitch" too: that flag means "a clip viewers made" everywhere in the pipeline."""
+    import kick
+    out = []
+    for c in kick.channel_clips(creator, max(15, top * 3), period):
+        if c["id"] in skip_ids or BANNED.search(c["title"]) or not (15 <= c["duration"] <= 60) or c["views"] < 100 or not (TP["any"] or not c["game"] or TP["matches"](c["game"])):
+            continue
+        out.append({**c, "twitch": True})
+    return out[:top]
+
+
+def creator_kick_videos(creator, skip_ids):
+    """The streamer's newest past broadcasts on Kick, on the topic (its category or title)."""
+    import kick
+    try:
+        got = kick.channel_videos(creator, 2)
+    except Exception as e:
+        log(f"  Kick videos of {creator} unavailable ({str(e)[:60]})"); return []
+    return [v for v in got if v["id"] not in skip_ids and not BANNED.search(v["title"]) and 150 <= v["duration"] <= 12 * 3600
+            and (TP["any"] or TP["matches"](v["game"]) or TP["matches"](v["title"]))]
+
+
+def interleave(a, b):
+    """Kick view counts are far smaller than Twitch's: taking turns keeps one platform from pushing the other out."""
+    return [x for i in range(max(len(a), len(b))) for x in a[i:i + 1] + b[i:i + 1]]
+
+
 def search_trending(skip_channels, skip_ids):
     """Popular videos on the topic (or just whatever is trending, when no topic is set) right now across YouTube (one video per channel), most viewed first, only the last few days."""
     best = {}
@@ -362,7 +389,7 @@ def strong_candidates(v):
             vw = max(1, int(v.get("views") or 1))  # viewers pressed "clip" on it: more views = a better moment (4.0 at 50 views up to 6.0 at 5000+)
             cands.append({"n": max([c["n"] for c in cands] or [0]) + 1, "start": 0.0, "end": round(float(cd["duration"]), 1), "peak": int(cd["duration"] / 2),
                           "score": round(4.0 + min(2.0, max(0.0, __import__("math").log10(vw / 50))), 2), "strong": True,
-                          "why": [f"Twitch clip with {v['views']} views"], "text": " ".join(w["w"] for w in json.loads((job / "transcript.json").read_text(encoding="utf-8")))[:400], "sig": {}})
+                          "why": [f"{'Kick' if v.get('kick') or 'kick.com' in url else 'Twitch'} clip with {v['views']} views"], "text": " ".join(w["w"] for w in json.loads((job / "transcript.json").read_text(encoding="utf-8")))[:400], "sig": {}})
             cj.write_text(json.dumps(cd, ensure_ascii=False, indent=1), encoding="utf-8")
         for c in cands:
             if c.get("strong") or v.get("custom"):  # a link the user chose: the best moments even when the detector rates them weak (the quality checks still judge them)
@@ -1072,7 +1099,7 @@ def try_videos(vids, st, sf, dry, base_pct, creator=None):
             st.setdefault("examined_at", {})[v["id"]] = dt.datetime.now().isoformat(timespec="seconds")
             if len(st["examined"]) > 300:
                 st["examined"].pop(next(iter(st["examined"])))
-        if not cands and not v.get("twitch") and yt_blocked():  # download blocked, not a bad video: keep it for later
+        if not cands and not v.get("twitch") and not v.get("kick") and yt_blocked():  # download blocked, not a bad video: keep it for later
             log("  YouTube is blocking downloads right now; nothing was judged"); return None
         if not cands and v.get("_dl_failed"):
             log("  could not fetch / analyse this one (technical problem): not marked as rejected"); continue
@@ -1142,8 +1169,8 @@ def try_videos(vids, st, sf, dry, base_pct, creator=None):
 def _custom(a, st, sf):
     """Clip the link the user typed into the dashboard (a YouTube video / Short, a Twitch VOD or clip): the normal pipeline on that one source."""
     global CUSTOM
-    if not re.match(r"^https://(www\.|m\.|clips\.)?(youtube\.com|youtu\.be|twitch\.tv)/", a.url):
-        progress(-1, "That link is not a YouTube or Twitch link"); log("custom link refused: not a YouTube / Twitch link"); return 3
+    if not re.match(r"^https://(www\.|m\.|clips\.)?(youtube\.com|youtu\.be|twitch\.tv|kick\.com)/", a.url):
+        progress(-1, "That link is not a YouTube, Twitch or Kick link"); log("custom link refused: not a YouTube / Twitch / Kick link"); return 3
     if re.search(r"youtu", a.url) and yt_blocked():
         progress(-1, "YouTube is asking Clippy to confirm it is not a bot: try again later"); log("custom link: YouTube block active"); return 0
     try:
@@ -1296,13 +1323,20 @@ def _main():
             pool += [(c, creator) for c in creator_twitch_clips(creator, skip_ids, tw_per, tw_period)]
         except Exception as e:
             log(f"  Twitch clips of {creator} unavailable ({str(e)[:60]})")
+    kpool = []
+    for creator in (creators[:10] if cfg.get("use_kick", True) else []):
+        try:
+            kpool += [(c, creator) for c in creator_kick_clips(creator, skip_ids, tw_per, tw_period)]
+        except Exception as e:
+            log(f"  Kick clips of {creator} unavailable ({str(e)[:60]})")
     seen, ranked = set(), []  # (trending is NOT mixed in here: it is only a backup, below, when the streamers gave nothing)
-    for c, who in sorted(pool, key=lambda t: -t[0]["views"]):
+    by_views = lambda t: -t[0]["views"]
+    for c, who in interleave(sorted(pool, key=by_views), sorted(kpool, key=by_views)):
         if c["id"] not in seen and (a.only is None or c["id"] == a.only):
             seen.add(c["id"]); ranked.append((c, who))
     if ranked:
-        progress(12, "Twitch clips picked by the audience")
-        log(f"Twitch first: {len(ranked)} viewer-made clips (most viewed: {ranked[0][0]['views']} views, {ranked[0][0]['channel']}); looking at the top {min(max(8, tw_per * 2), len(ranked))}" + (f" (last {cfg.get('twitch_period', 'week')}, up to {tw_per} per streamer)" if (tw_per != 6 or tw_period != "LAST_WEEK") else ""))
+        progress(12, "Clips picked by the audience")
+        log(f"Viewer clips first: {len(ranked)} viewer-made clips{f' ({len(kpool)} from Kick)' if kpool else ''} (most viewed: {max(c['views'] for c, _ in ranked)} views, {ranked[0][0]['channel']}); looking at the top {min(max(8, tw_per * 2), len(ranked))}" + (f" (last {cfg.get('twitch_period', 'week')}, up to {tw_per} per streamer)" if (tw_per != 6 or tw_period != "LAST_WEEK") else ""))
         for c, who in ranked[:max(8, tw_per * 2)]:
             code = try_videos([c], st, sf, a.dry, 20, who)
             if code is not None:
@@ -1327,10 +1361,12 @@ def _main():
     creators = creator_order(creators, st)
     if len(creators) > 1:
         log("streamers in this order (best results first): " + ", ".join(creators))
-    for ci, creator in enumerate([] if (tw_only or YT_OFF) else creators[:10]):
+    for ci, creator in enumerate([] if tw_only or (YT_OFF and not cfg.get("use_kick", True)) else creators[:10]):
         progress(10 + ci * 2, f"Looking for {creator}")
         log(f"creator: {creator}")
-        vids = creator_videos(creator, skip_ids)
+        vids = [] if YT_OFF else creator_videos(creator, skip_ids)
+        if cfg.get("use_kick", True):
+            vids += creator_kick_videos(creator, skip_ids)
         log(f"  {len(vids)} videos to look at")
         code = try_videos(vids, st, sf, a.dry, 25, creator)
         if code is not None:
