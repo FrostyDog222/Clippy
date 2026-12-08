@@ -1116,17 +1116,24 @@ def log_rating(stem, d, rating, removed=False, w=None):
 
 
 _LEARN = {"t": 0.0, "v": None}
+_FIT = {"on": False, "again": False}
 
 
 def learn_refit():
     """Learn from the ratings again, in the background (right after a 👍 / 👎 / removal), so the next run already uses it."""
     def go():
-        try:
-            import learn
-            learn.fit(); _LEARN["t"] = 0.0
-        except Exception:
-            pass
-    threading.Thread(target=go, daemon=True).start()
+        while _FIT["again"]:
+            _FIT["again"] = False
+            try:  # its own process: inside the dashboard the fit made every click wait for seconds
+                subprocess.run([BGPY, "scripts/learn.py", "fit"], cwd=R, creationflags=NOWIN, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600, env={**os.environ, "PYTHONUTF8": "1"})
+                _LEARN["t"] = 0.0
+            except Exception:
+                pass
+        _FIT["on"] = False
+    _FIT["again"] = True
+    if not _FIT["on"]:  # several quick clicks: one more fit after the running one, not one each
+        _FIT["on"] = True
+        threading.Thread(target=go, daemon=True).start()
 
 
 def learn_info():
@@ -1161,7 +1168,7 @@ def review_items():
             et, ed, eg = split_meta(meta)
             out.append({"id": f.stem, "title": meta.get("yt_title", ""), "desc": meta.get("yt_description", ""), "caption": meta.get("tiktok_caption", ""),
                         "edit_title": et, "edit_desc": ed, "edit_tags": " ".join(eg), "edit_tiktok": meta.get("tiktok_custom", ""), "edited": bool(meta.get("edited")),
-                        "seconds": d.get("seconds"), "layout": d.get("layout"), "captions_off": d.get("captions_off"), "expires": review_expiry(d, f.stem, _days), "keep": bool(d.get("keep")), "origin": d.get("origin"), "raw": (REVIEW / (stem + ".raw")).exists() if d.get("origin") == "live" else None, "creator": d.get("source_channel"), "source": d.get("source_title"), "source_url": d.get("source_url"), "source_id": d.get("source_id"), "rating": d.get("rating", 0), "reviewed": bool(d.get("reviewed") or d.get("rating") in (1, -1)), "reason": d.get("reason"), "reasons": d.get("reasons"), "scheduled": d.get("scheduled"), "sched_missed": d.get("schedule_missed"), "sched_failed": d.get("schedule_failed"), "trim": d.get("trim"), "orig_seconds": d.get("orig_seconds") or d.get("seconds"), "rank": d.get("rank"), "score": d.get("score"), "features": d.get("features"),
+                        "seconds": d.get("seconds"), "v": int(f.with_suffix(".mp4").stat().st_mtime), "layout": d.get("layout"), "captions_off": d.get("captions_off"), "expires": review_expiry(d, f.stem, _days), "keep": bool(d.get("keep")), "origin": d.get("origin"), "raw": (REVIEW / (stem + ".raw")).exists() if d.get("origin") == "live" else None, "creator": d.get("source_channel"), "source": d.get("source_title"), "source_url": d.get("source_url"), "source_id": d.get("source_id"), "rating": d.get("rating", 0), "reviewed": bool(d.get("reviewed") or d.get("rating") in (1, -1)), "reason": d.get("reason"), "reasons": d.get("reasons"), "scheduled": d.get("scheduled"), "sched_missed": d.get("schedule_missed"), "sched_failed": d.get("schedule_failed"), "trim": d.get("trim"), "orig_seconds": d.get("orig_seconds") or d.get("seconds"), "rank": d.get("rank"), "score": d.get("score"), "features": d.get("features"),
                         "posted": json.loads(sf.read_text(encoding="utf-8")) if sf.exists() else {}, "status": REVIEW_STATUS.get(f.stem)})
         except Exception:
             continue
