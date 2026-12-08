@@ -131,7 +131,7 @@ Style: Bubble,Arial,58,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     ev = []
-    ws = _tidy([dict(w, w=clean(w["w"], profanity)) for w in words if s0 <= w["s"] < e0 and w["w"]])
+    ws = _tidy([dict(w, w=clean(w["w"], profanity)) for w in words if s0 <= w["s"] < e0 and w["w"].strip(" -–—.,;:!?…\"'()[]")])  # a lone dash (speaker change) is not a caption word
     # groups of up to 3 words, break on punctuation or pauses
     groups, cur = [], []
     for w in ws:

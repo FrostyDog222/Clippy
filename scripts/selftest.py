@@ -2131,6 +2131,13 @@ def test_a_weak_pick_does_not_hide_the_ai_moment():
     assert autorun.covered(w, [{"start": 400, "end": 420, "strong": True}])
 
 
+def test_a_lone_dash_is_not_captioned():
+    import cut
+    words = [{"w": w, "s": i * 0.4, "e": i * 0.4 + 0.4} for i, w in enumerate(["-", "yes", "100", "%"])]
+    shown = [__import__("re").sub(r"{[^}]*}", "", l.split(",", 9)[9]) for l in cut.build_ass(words, 0.0, 2.0, "", 960, style="one").splitlines() if l.startswith("Dialogue")]
+    assert shown == ["YES", "100", "%"], shown
+
+
 if __name__ == "__main__":
     fails = 0
     before = _snapshot()
