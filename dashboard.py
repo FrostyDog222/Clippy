@@ -1021,7 +1021,7 @@ def review_frame(stem):
     return out.read_bytes() if out.exists() else None
 
 
-def review_recut(stem, layout, nocaps=False, cam=None):
+def review_recut(stem, layout, nocaps=False, cam=None, withcaps=False):
     """Cut this clip again from its source with another crop (blurred background / webcam on top / fill the screen): same moment, same texts, same rating. The source video
     is downloaded again when it was cleaned up. Runs in the background (REVIEW_STATUS shows it); the clip stays as it was when anything fails."""
     def say(state, msg):
@@ -1045,7 +1045,7 @@ def review_recut(stem, layout, nocaps=False, cam=None):
             say("posting", "Re-cutting this clip: downloading the source again...")
             run(ytdlp_base(url) + ["-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]/b", "--merge-output-format", "mp4", "-o", str(src), url])
         say("posting", f"Re-cutting this clip ({layout})...")
-        caps = ["--captions", "none"] if (nocaps or d.get("no_caps") or d.get("recut")) else []
+        caps = ["--captions", "none"] if not withcaps and (nocaps or d.get("no_caps") or d.get("recut")) else []
         tl = textutil.caption_target(read_cfg())  # "Also look for English videos and translate them": a re-cut keeps the translated captions
         if tl and not caps:
             caps = ["--caption-lang", tl]
@@ -1067,8 +1067,12 @@ def review_recut(stem, layout, nocaps=False, cam=None):
             raise RuntimeError("Could not replace the video (is it playing in another window?)")
         for k in ("trim", "orig_seconds"):
             d.pop(k, None)
+        if withcaps:
+            d.pop("no_caps", None); d.pop("captions_off", None)
         if nocaps:
             d["no_caps"] = True; d.pop("captions_off", None)  # the source has its own captions: Clippy's are left off from now on
+        if withcaps and nj.get("captions_off"):
+            d["captions_off"] = nj["captions_off"]  # still off (unsure language): the clip keeps saying why
         d["layout"] = layout; d["seconds"] = round(float(nj.get("end", d["end"])) - float(nj.get("start", d["start"])), 1)
         cj.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
         (REVIEW / (stem + ".orig")).unlink(missing_ok=True)
@@ -1848,7 +1852,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 except Exception:
                     return self.send(400, "bad webcam area", "text/plain")
             REVIEW_STATUS[stem] = {"state": "posting", "msg": "Re-cutting this clip..."}
-            threading.Thread(target=review_recut, args=(stem, layout, nocaps, cam), daemon=True).start()
+            threading.Thread(target=review_recut, args=(stem, layout, nocaps, cam, bool(body.get("caps"))), daemon=True).start()
         elif self.path == "/api/review/rejoke":
             try:
                 stem = json.loads(self.rfile.read(n))["id"]; assert STEM.match(stem) and (REVIEW / (stem + ".mp4")).exists()
