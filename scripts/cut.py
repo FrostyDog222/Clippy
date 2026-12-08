@@ -131,7 +131,7 @@ Style: Bubble,Arial,58,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     ev = []
-    ws = _tidy([dict(w, w=clean(w["w"], profanity)) for w in words if s0 <= w["s"] < e0 and w["w"].strip(" -–—.,;:!?…\"'()[]")])  # a lone dash (speaker change) is not a caption word
+    ws = _tidy([dict(w, w=clean(w["w"], profanity)) for w in words if s0 <= w["s"] < e0 and w["w"].strip(" -–—.,;:!?…<>\"'()[]")])  # a lone dash (speaker change) is not a caption word
     # groups of up to 3 words, break on punctuation or pauses
     groups, cur = [], []
     for w in ws:
@@ -281,6 +281,51 @@ def pull_late_words(words, speech, tol=0.15):
             if i and out[i - 1]["e"] > on:
                 out[i - 1]["e"] = round(on, 2)
     return out
+
+
+def retime(words, heard):
+    """The words of the transcript with the times of a second, accurate listen (heard) to just this clip. The text stays: only matched words move; a word the
+    second listen did not match stays where it is when that still fits between its neighbours, else it goes right before the next one (never early).
+    Less than 3 in 10 matched = the two do not agree: nothing is changed."""
+    import difflib, re
+    norm = lambda w: re.sub(r"\W", "", w["w"].lower())
+    sm = difflib.SequenceMatcher(None, [norm(w) for w in words], [norm(w) for w in heard], autojunk=False)
+    hit = {i + k: heard[j + k] for i, j, n in sm.get_matching_blocks() for k in range(n) if abs(words[i + k]["s"] - heard[j + k]["s"]) < 8}  # the same word far away is another saying of it
+    if len(hit) < max(2, 0.3 * len(words)):
+        return words
+    out = [dict(w, s=hit[i]["s"], e=hit[i]["e"]) if i in hit else dict(w) for i, w in enumerate(words)]
+    i = 0
+    while i < len(out):
+        if i in hit:
+            i += 1; continue
+        j = i
+        while j < len(out) and j not in hit:
+            j += 1
+        lo = out[i - 1]["e"] if i else float("-inf")
+        hi = out[j]["s"] if j < len(out) else float("inf")
+        if not all(lo - 0.1 <= out[k]["s"] <= hi for k in range(i, j)):
+            step = 0.3
+            if hi != float("inf"):
+                a = max(lo, hi - step * (j - i)); step = max(0.0, hi - a) / (j - i)
+            else:
+                a = lo
+            for k in range(i, j):
+                out[k]["s"] = round(a + step * (k - i), 2); out[k]["e"] = round(a + step * (k - i + 1), 2)
+        i = j
+    return out
+
+
+def listen_again(video, s0, e0):
+    """Word times of just this clip from the normal speech engine (it skips silence before timing the words, which the graphics-card engine does not)."""
+    import subprocess
+    import numpy as np
+    import ctranslate2
+    from common import load_whisper, whisper_size
+    r = subprocess.run([tool("ffmpeg"), "-v", "error", "-ss", f"{s0:.3f}", "-to", f"{e0:.3f}", "-i", str(video), "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], capture_output=True, timeout=120)
+    pcm = np.frombuffer(r.stdout, np.int16).astype(np.float32) / 32768
+    model = load_whisper("cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu", whisper_size())
+    segs, _ = model.transcribe(pcm, word_timestamps=True, vad_filter=True, condition_on_previous_text=False)
+    return [{"w": w.word.strip(), "s": round(s0 + w.start, 2), "e": round(s0 + w.end, 2)} for s in segs for w in (s.words or [])]
 
 
 def speech_starts(video, s0, e0):
@@ -509,6 +554,14 @@ def main():
         print(f"captions: language check skipped ({str(ex)[:60]})")
     cap_words = words if caps != 'none' else []
     if cap_words:
+        try:  # the graphics-card speech engine puts words into the silence before they are said: take the times from a second listen to this clip
+            import gpu_speech
+            if gpu_speech.want_vulkan():
+                near = [w for w in words if s0 - 6 <= w["s"] < e0]
+                words = sorted([w for w in words if not s0 - 6 <= w["s"] < e0] + retime(near, listen_again(c['source'], s0, e0)), key=lambda w: w["s"])
+                cap_words = words
+        except Exception as ex:
+            print(f"captions: second timing listen skipped ({str(ex)[:60]})")
         try:  # captions that appear late after a pause are pulled back to where the voice really starts
             words = pull_late_words(words, speech_starts(c['source'], s0, e0))
             cap_words = words

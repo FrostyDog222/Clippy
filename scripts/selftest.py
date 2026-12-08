@@ -2138,6 +2138,16 @@ def test_a_lone_dash_is_not_captioned():
     assert shown == ["YES", "100", "%"], shown
 
 
+def test_early_caption_words_take_the_times_of_the_second_listen():
+    import cut
+    W = lambda w, s: {"w": w, "s": s, "e": s + 0.3}
+    got = cut.retime([W("get", 0.0), W("in", 0.5), W("zzz", 0.8), W("car", 1.3)], [W("Get", 1.4), W("in", 1.9), W("car.", 2.6)])
+    assert [w["w"] for w in got] == ["get", "in", "zzz", "car"] and [w["s"] for w in got][:2] == [1.4, 1.9], got
+    assert 2.2 <= got[2]["s"] <= 2.6 and got[3]["s"] == 2.6, got
+    same = [W("one", 0), W("two", 1)]
+    assert cut.retime(same, [W("other", 5)]) == same
+
+
 if __name__ == "__main__":
     fails = 0
     before = _snapshot()
