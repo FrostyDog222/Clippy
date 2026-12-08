@@ -2125,6 +2125,12 @@ def test_a_frozen_live_recording_is_noticed():
         assert live.stalled(ld, mark, 500 + live.STALL_S + 1)
 
 
+def test_a_weak_pick_does_not_hide_the_ai_moment():
+    w = {"start": 390, "end": 435}
+    assert not autorun.covered(w, [{"start": 384, "end": 444, "strong": False}])
+    assert autorun.covered(w, [{"start": 400, "end": 420, "strong": True}])
+
+
 if __name__ == "__main__":
     fails = 0
     before = _snapshot()

@@ -307,6 +307,11 @@ def pick_slices(heat, mins, k, length, seen, small):
     return sorted(starts)
 
 
+def covered(w, cands):
+    """Is this AI window already a candidate? A WEAK detector pick overlapping it does not count: that one is dropped later and would take the AI's moment with it."""
+    return any(c.get("strong") and c["start"] < w["end"] and w["start"] < c["end"] for c in cands)
+
+
 def strong_candidates(v):
     """Run moments.py (slices for long videos); return [(score, job, pick_n, cand)] for strong moments only."""
     url = v.get("url") or f"https://www.youtube.com/watch?v={v['id']}"  # Twitch clips carry their own url
@@ -375,7 +380,7 @@ def strong_candidates(v):
                 c["ai"] = max(cov) if cov else None
             nxt = max([c["n"] for c in cands] or [0]) + 1
             for w in wins[:4]:  # AI-ranked windows the local detector did not pick become candidates too (the bit finder trims them later)
-                if w["score"] >= 6 and not any(c["start"] < w["end"] and w["start"] < c["end"] for c in cands):
+                if w["score"] >= 6 and not covered(w, cands):
                     cands.append({"n": nxt, "start": round(w["start"], 1), "end": round(min(w["end"], w["start"] + LIMITS[1]), 1), "peak": round((w["start"] + w["end"]) / 2),
                                   "score": 5.0, "strong": True, "why": ["ranked by the AI: " + w["why"]], "text": w["text"][:400], "sig": {}, "ai": w["score"]})
                     nxt += 1
